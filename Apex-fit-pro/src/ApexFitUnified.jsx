@@ -621,11 +621,33 @@ const WEEK = ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"];
 
 const TC = { HIIT:"var(--brand)", Strength:"var(--brand2)", Core:"#ffd700", Cardio:"#00e5ff", Flexibility:"#a78bfa", Custom:"#4ade80" };
 
+// Daily nutrition targets: Mifflin-St Jeor BMR × activity (from planned training days), adjusted for the goal.
+// Age comes from the onboarding bracket; missing height/sex fall back to averages.
+const AGE_MID = { "18-29":24, "30-39":35, "40-49":45, "50+":57 };
+function nutritionTargets(p, currentKg) {
+  const kg  = Number(currentKg || p?.weight) || 75;
+  const cm  = Number(p?.height) || (p?.sex==="female" ? 163 : p?.sex==="male" ? 177 : 170);
+  const age = AGE_MID[p?.age] || 30;
+  const sexAdj = p?.sex==="male" ? 5 : p?.sex==="female" ? -161 : -78;
+  const bmr = 10*kg + 6.25*cm - 5*age + sexAdj;
+  const activity = { 3:1.375, 4:1.46, 5:1.55, 6:1.65 }[parseInt(p?.days)] || 1.46;
+  const goal = p?.goal;
+  const adjust = goal==="lose" ? -500 : goal==="muscle" ? 250 : 0;
+  const calories = Math.max(p?.sex==="male" ? 1500 : 1200, Math.round((bmr*activity + adjust)/10)*10);
+  const proteinKg = goal==="lose" && Number(p?.target) ? Math.min(kg, Number(p.target)) : kg;   // goal weight when losing
+  const protein = Math.round(proteinKg * (goal==="lose" || goal==="muscle" ? 2.0 : 1.6));
+  const fat     = Math.round(calories*0.27/9);
+  const carbs   = Math.max(0, Math.round((calories - protein*4 - fat*9)/4));
+  return { calories, protein, carbs, fat };
+}
+
 const ONBOARDING = [
   { key:"name",   q:"What should we call you?",          type:"text",   ph:"Your first name" },
   { key:"goal",   q:"What's your primary goal?",         type:"choice", opts:[{v:"lose",l:"🔥 Lose Weight"},{v:"muscle",l:"💪 Build Muscle"},{v:"endurance",l:"⚡ Endurance"},{v:"flex",l:"🧘 Flexibility"}] },
   { key:"level",  q:"What's your fitness level?",        type:"choice", opts:[{v:"beginner",l:"🌱 Beginner"},{v:"intermediate",l:"🏃 Intermediate"},{v:"advanced",l:"🔱 Advanced"}] },
   { key:"days",   q:"How many days per week?",           type:"choice", opts:[{v:"3",l:"3 days"},{v:"4",l:"4 days"},{v:"5",l:"5 days"},{v:"6",l:"6 days"}] },
+  { key:"sex",    q:"Sex (for your calorie target)?",    type:"choice", opts:[{v:"female",l:"♀ Female"},{v:"male",l:"♂ Male"}] },
+  { key:"height", q:"Height (cm)?",                      type:"number", ph:"e.g. 172" },
   { key:"weight", q:"Current weight (kg)?",             type:"number", ph:"e.g. 84" },
   { key:"target", q:"Target weight (kg)?",              type:"number", ph:"e.g. 75" },
 ];
@@ -646,6 +668,34 @@ const dayKeyOf = d => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0
 const todayKey = () => dayKeyOf(new Date());
 // Day an entry belongs to. Older entries have no `date`, but their id is a Date.now() timestamp.
 const entryDay = e => e?.date || (typeof e?.id === "number" ? dayKeyOf(new Date(e.id)) : "");
+const addDays = (d, n) => { const x = new Date(d.getFullYear(), d.getMonth(), d.getDate()); x.setDate(x.getDate() + n); return x; };
+const mondayOf = d => addDays(d, -((d.getDay() + 6) % 7));            // weeks run Monday → Sunday
+const SHORT_DAY = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
+
+// Earlier versions started every new user with demo values (a 7-day streak, workouts, meals, a fake
+// weight history). Remove only values that exactly match that demo data, and carry real entries over
+// to the dated logs used now. Runs once per device, before any state is read.
+const DATA_VERSION = 2;
+(function migrateDemoData() {
+  try {
+    const ls = window.localStorage;
+    if (Number(ls.getItem("apex:dataVersion")) >= DATA_VERSION) return;
+    const get = k => { try { return JSON.parse(ls.getItem(k)); } catch { return undefined; } };
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    const cw = get("apex:completedWorkouts");
+    if (Array.isArray(cw) && !ls.getItem("apex:workoutLog")) {
+      const real = same(cw.slice(0, 2), [1, 3]) ? cw.slice(2) : cw;     // demo started with workouts 1 and 3
+      if (real.length) ls.setItem("apex:workoutLog", JSON.stringify(real.map(id => ({ id, date: null }))));
+    }
+    const lm = get("apex:loggedMeals");
+    if (Array.isArray(lm) && lm.length && !same(lm, [1, 2, 4]) && !ls.getItem("apex:mealsByDay")) {
+      ls.setItem("apex:mealsByDay", JSON.stringify({ [todayKey()]: lm }));
+    }
+    ["apex:completedWorkouts","apex:loggedMeals","apex:streak","apex:completedDays","apex:weightHistory",
+     "apex:calHistory","apex:wkHistory","apex:gameClass","apex:gameXp","apex:gameStats"].forEach(k => ls.removeItem(k));
+    ls.setItem("apex:dataVersion", String(DATA_VERSION));
+  } catch {}
+})();
 
 // Coerce AI / stored values to a safe non-negative integer ("520 kcal" → 520, missing → 0)
 const num = (v, max = 100000) => {
@@ -713,6 +763,8 @@ async function prepareImage(file) {
 
 // Inside the Android app the page is served from the device, so AI calls must go to the live site.
 const IS_NATIVE = Capacitor.isNativePlatform();
+// Google retires the Google Fit APIs at the end of 2026; after that the website can't sync a watch.
+const GFIT_RETIRED = Date.now() >= Date.UTC(2027, 0, 1);
 const API_BASE  = IS_NATIVE ? "https://apex-fit-pro.pages.dev" : "";
 // Native plugin (android/app/.../SamsungHealthPlugin.java): reads Samsung Health directly in the app
 const SamsungHealth = registerPlugin("SamsungHealth");
@@ -1029,10 +1081,10 @@ function BarChart({ data=[], labels=[], color="var(--brand)" }) {
 // AGE BRACKET DATA
 // ─────────────────────────────────────────────────────────────────────────────
 const AGE_BRACKETS = [
-  { v:"18-29", label:"18 \u2013 29", sub:"Peak performance years", accent:"#ff3d2e", bg:"linear-gradient(160deg,#180806 0%,#2a0d08 50%,#0c0c20 100%)", image:"/age-18.jpg" },
-  { v:"30-39", label:"30 \u2013 39", sub:"Build strength & endurance", accent:"#4ade80", bg:"linear-gradient(160deg,#061208 0%,#0a1e0e 50%,#0c0c1e 100%)", image:"/age-30.jpg" },
-  { v:"40-49", label:"40 \u2013 49", sub:"Maintain & strengthen", accent:"#a78bfa", bg:"linear-gradient(160deg,#0c0818 0%,#160a2a 50%,#0c0e18 100%)", image:"/age-40.jpg" },
-  { v:"50+",   label:"50+",          sub:"Longevity & vitality", accent:"#00e5ff", bg:"linear-gradient(160deg,#050e14 0%,#071824 50%,#060e08 100%)", image:"/age-50.jpg" },
+  { v:"18-29", label:"18 \u2013 29", sub:"Peak performance years", accent:"#ff3d2e", bg:"linear-gradient(160deg,#180806 0%,#2a0d08 50%,#0c0c20 100%)", image:"/age-18.webp" },
+  { v:"30-39", label:"30 \u2013 39", sub:"Build strength & endurance", accent:"#4ade80", bg:"linear-gradient(160deg,#061208 0%,#0a1e0e 50%,#0c0c1e 100%)", image:"/age-30.webp" },
+  { v:"40-49", label:"40 \u2013 49", sub:"Maintain & strengthen", accent:"#a78bfa", bg:"linear-gradient(160deg,#0c0818 0%,#160a2a 50%,#0c0e18 100%)", image:"/age-40.webp" },
+  { v:"50+",   label:"50+",          sub:"Longevity & vitality", accent:"#00e5ff", bg:"linear-gradient(160deg,#050e14 0%,#071824 50%,#060e08 100%)", image:"/age-50.webp" },
 ];
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1122,7 +1174,7 @@ function Onboarding({ onDone }) {
 
         {/* Feature pills */}
         <div style={{ display:"flex", gap:10, flexWrap:"wrap", justifyContent:"center", marginTop:8 }}>
-          {["AI Coach","Food Scanner","Wearable Sync","Custom Plans"].map(f=>(
+          {["AI Coach","Food Scanner",...(IS_NATIVE?["Wearable Sync"]:[]),"Custom Plans"].map(f=>(
             <div key={f} style={{ padding:"6px 14px", borderRadius:100, border:"1px solid rgba(255,255,255,0.08)", fontSize:12, color:"#7070a0", fontFamily:"'Manrope Variable',sans-serif", display:"flex", alignItems:"center", gap:6 }}>
               <div style={{ width:5, height:5, borderRadius:"50%", background:"#ff3d2e" }}/>
               {f}
@@ -1179,7 +1231,7 @@ function Onboarding({ onDone }) {
               {/* Label */}
               <div style={{ position:"absolute", bottom:0, left:0, right:0, padding:"14px 16px", display:"flex", alignItems:"flex-end", justifyContent:"space-between" }}>
                 <div style={{ textAlign:"left" }}>
-                  <div style={{ fontFamily:"'Unbounded Variable',sans-serif", fontWeight:900, fontSize:19, color:"#fff", letterSpacing:0.5, lineHeight:1, textShadow:"0 2px 8px rgba(0,0,0,0.8)" }}>{ab.label}</div>
+                  <div style={{ fontFamily:"'Unbounded Variable',sans-serif", fontWeight:900, fontSize:"clamp(15px, 4.6vw, 19px)", color:"#fff", letterSpacing:0, lineHeight:1, whiteSpace:"nowrap", textShadow:"0 2px 8px rgba(0,0,0,0.8)" }}>{ab.label}</div>
                   <div style={{ fontFamily:"'Manrope Variable',sans-serif", fontSize:10, color:"rgba(255,255,255,0.6)", marginTop:3 }}>{ab.sub}</div>
                 </div>
                 <div style={{ width:30, height:30, borderRadius:"50%", background:ab.accent, display:"flex", alignItems:"center", justifyContent:"center", flexShrink:0, boxShadow:`0 4px 12px ${ab.accent}88` }}>
@@ -1649,7 +1701,7 @@ function useStorage(key, defaultValue) {
 export default function ApexFitUnified() {
   // ── Persistent state (saved to artifact storage) ──
   const [profile,          setProfile,          profileLoaded]          = useStorage("apex:profile", null);
-  const [completedWorkouts,setCompletedWorkouts,cwLoaded]               = useStorage("apex:completedWorkouts", [1,3]);
+  const [workoutLog,       setWorkoutLog,       ]                       = useStorage("apex:workoutLog", []);   // [{id, date:"YYYY-MM-DD"|null, ts}] one per finished workout
   const [customWorkouts,   setCustomWorkouts,   customLoaded]           = useStorage("apex:customWorkouts", []);
   const [activeProgramId,  setActiveProgramId,  ]                       = useStorage("apex:activeProgramId", null); // user-selected or recommended
   const [progressionLog,   setProgressionLog,   ]                       = useStorage("apex:progressionLog", {});    // { "exerciseName": [{date, sets, reps, weight}] }
@@ -1660,24 +1712,16 @@ export default function ApexFitUnified() {
   const [lastLevel,        setLastLevel,        ]                       = useStorage("apex:lastLevel", 1);          // for level-up detection
   const [recentGains,      setRecentGains      ]                        = useState(null);                            // { xp, stats, levelUp } shown after workout
   const [classPickerOpen,  setClassPickerOpen  ]                        = useState(false);
-  // 🎮 Game state
-  const [gameClass,    setGameClass,    ]                               = useStorage("apex:gameClass", null);          // class id string
-  const [gameXp,       setGameXp,       ]                               = useStorage("apex:gameXp", 0);                // total XP earned
-  const [gameStats,    setGameStats,    ]                               = useStorage("apex:gameStats", { STR:0, AGI:0, STA:0, WIS:0, VIT:0 });
   const [xpLog,        setXpLog,        ]                               = useStorage("apex:xpLog", []);                // [{date, source, xp}] for daily preview & history
   const [showLevelUp,  setShowLevelUp,  ]                               = useState(null);                              // {oldLvl, newLvl} or null
-  const [loggedMeals,      setLoggedMeals,      mealsLoaded]            = useStorage("apex:loggedMeals", [1,2,4]);
+  const [mealsByDay,       setMealsByDay,       ]                       = useStorage("apex:mealsByDay", {});    // {"YYYY-MM-DD": [presetMealId]}
   const [mealPortions,     setMealPortions,     ]                       = useStorage("apex:mealPortions", {}); // {mealId: multiplier}
   const [mealSwaps,        setMealSwaps,        ]                       = useStorage("apex:mealSwaps", {});    // {"dayIndex:Slot": mealId}
   const [mealDayOffset,    setMealDayOffset,    ]                       = useState(0);                          // 0=today, -1=yesterday, +1=tomorrow
   const [swapPickerOpen,   setSwapPickerOpen,   ]                       = useState(null);                       // slot name when swap picker open
   const [scannedLog,       setScannedLog,       scannedLoaded]          = useStorage("apex:scannedLog", []);
   const [quickLog,         setQuickLog,         quickLoaded]            = useStorage("apex:quickLog", []);
-  const [streak,           setStreak,           streakLoaded]           = useStorage("apex:streak", 7);
-  const [completedDays,    setCompletedDays,    daysLoaded]             = useStorage("apex:completedDays", [0,1,2,3,4]);
-  const [weightHistory,    setWeightHistory,    weightLoaded]           = useStorage("apex:weightHistory", [84,83,82.5,82,81.5,81,80.5]);
-  const [calHistory,       ,                    ]                       = useStorage("apex:calHistory", [1800,2100,1950,2200,1750,2050,1900]);
-  const [wkHistory,        ,                    ]                       = useStorage("apex:wkHistory", [3,5,4,6,3,5,4]);
+  const [weightLog,        setWeightLog,        ]                       = useStorage("apex:weightLog", []);     // [{date:"YYYY-MM-DD", kg}]
 
   // ── Wellness persistent state ──
   const [stressLog,        setStressLog,        ]  = useStorage("apex:stressLog",  []); // [{date,score}]
@@ -1686,7 +1730,46 @@ export default function ApexFitUnified() {
   const [meditationLog,    setMeditationLog,    ]  = useStorage("apex:meditationLog", []); // [{date,duration}]
 
   // Loading gate — wait for all critical keys before rendering
-  const appReady = profileLoaded && cwLoaded && mealsLoaded && quickLoaded && scannedLoaded;
+  const appReady = profileLoaded && quickLoaded && scannedLoaded;
+
+  // ── Derived from the dated logs ──
+  const nowDate      = new Date();
+  const todayStrKey  = dayKeyOf(nowDate);
+  const weekStart    = mondayOf(nowDate);
+  const weekKeys     = [...Array(7)].map((_,i)=>dayKeyOf(addDays(weekStart, i)));
+  const workoutDays  = new Set(workoutLog.map(w=>w.date).filter(Boolean));
+  const workoutsThisWeek = workoutLog.filter(w=>w.date && w.date >= weekKeys[0] && w.date <= weekKeys[6]);
+  const completedWorkouts = [...new Set(workoutsThisWeek.map(w=>w.id))];   // ids done this week (Week plan ticks)
+  const completedDays = weekKeys.map((k,i)=>workoutDays.has(k)?i:-1).filter(i=>i>=0); // 0 = Monday
+  const streak = (()=>{ let n=0, d=new Date(nowDate); if(!workoutDays.has(dayKeyOf(d))) d=addDays(d,-1);
+    while (workoutDays.has(dayKeyOf(d))) { n++; d=addDays(d,-1); } return n; })();
+  const loggedMeals = mealsByDay[todayStrKey] || [];
+  const setLoggedMeals = upd => setMealsByDay(prev => {
+    const key = todayKey(), cur = prev[key] || [];
+    const keepFrom = dayKeyOf(addDays(new Date(), -60));
+    const kept = Object.fromEntries(Object.entries(prev).filter(([d])=>d >= keepFrom));
+    return { ...kept, [key]: typeof upd === "function" ? upd(cur) : upd };
+  });
+  const startWeight   = Number(profile?.weight) || null;
+  const weightHistory = weightLog.length ? weightLog.map(e=>e.kg) : (startWeight ? [startWeight] : []);
+  const currentWeight = weightHistory.length ? weightHistory[weightHistory.length-1] : startWeight;
+  const targetWeight  = Number(profile?.target) || null;
+  const round1 = n => Math.round(n*10)/10;
+  const weightChange  = startWeight && currentWeight ? round1(startWeight - currentWeight) : 0;   // + = lost
+  const goalPct = startWeight && targetWeight && currentWeight && startWeight !== targetWeight
+    ? Math.max(0, Math.min(100, Math.round((currentWeight - startWeight) / (targetWeight - startWeight) * 100))) : 0;
+  const heightCm = Number(profile?.height) || null;
+  const bmiOf = kg => heightCm && kg ? round1(kg / Math.pow(heightCm/100, 2)) : null;
+  const bestStreak = (()=>{ const days=[...workoutDays].sort(); let best=0, run=0, prev=null;
+    days.forEach(d=>{ run = prev && dayKeyOf(addDays(new Date(prev+"T00:00"),1))===d ? run+1 : 1; best=Math.max(best,run); prev=d; }); return best; })();
+  const TGT = nutritionTargets(profile, currentWeight);
+  const logWeight = kg => {
+    const v = Math.round(Number(kg)*10)/10;
+    if (!(v >= 25 && v <= 350)) return false;
+    const today = todayKey();
+    setWeightLog(p => [...p.filter(e=>e.date!==today), { date:today, kg:v }].sort((a,b)=>a.date.localeCompare(b.date)).slice(-365));
+    return true;
+  };
 
   // ── Navigation ──
   const [tab, setTab] = useState("dashboard");
@@ -1709,6 +1792,8 @@ export default function ApexFitUnified() {
   const [quickPro, setQuickPro]         = useState("");
   const [quickCarbs, setQuickCarbs]     = useState("");
   const [quickFat, setQuickFat]         = useState("");
+  const [weightInput, setWeightInput]   = useState("");
+  const [heightInput, setHeightInput]   = useState("");
   const [scanImage, setScanImage]       = useState(null);
   const [scanImageData, setScanImageData] = useState(null);
   const [scanThumb, setScanThumb]       = useState(null); // small JPEG data URL saved with the log entry
@@ -1774,8 +1859,11 @@ export default function ApexFitUnified() {
 
   // ── Reset all data ──
   const resetAllData = () => {
-    ["apex:profile","apex:completedWorkouts","apex:customWorkouts","apex:loggedMeals","apex:scannedLog","apex:quickLog","apex:streak","apex:completedDays","apex:weightHistory","apex:calHistory","apex:wkHistory"]
-      .forEach(k => { try { window.localStorage.removeItem(k); } catch {} });
+    try {
+      Object.keys(window.localStorage).filter(k=>k.startsWith("apex:")).forEach(k=>window.localStorage.removeItem(k));
+      window.localStorage.setItem("apex:dataVersion", String(DATA_VERSION));
+      sessionStorage.removeItem("gfit_token");
+    } catch {}
     window.location.reload();
   };
 
@@ -1845,6 +1933,18 @@ export default function ApexFitUnified() {
 
   const totalCarbs = loggedMeals.reduce((a,id)=>a+Math.round((PRESET_MEALS.find(m=>m.id===id)?.carbs||0)*portionMult(id)),0) + scannedToday.reduce((a,i)=>a+num(i.result?.carbs),0) + quickToday.reduce((a,i)=>a+num(i.carbs),0);
   const totalFat   = loggedMeals.reduce((a,id)=>a+Math.round((PRESET_MEALS.find(m=>m.id===id)?.fat||0)*portionMult(id)),0)   + scannedToday.reduce((a,i)=>a+num(i.result?.fat),0)   + quickToday.reduce((a,i)=>a+num(i.fat),0);
+
+  // Last 7 days of food logged (oldest first) and workouts per week for the last 7 weeks
+  const intakeFor = day =>
+    (mealsByDay[day]||[]).reduce((a,id)=>a+Math.round((PRESET_MEALS.find(m=>m.id===id)?.calories||0)*portionMult(id)),0)
+    + scannedLog.filter(i=>entryDay(i)===day).reduce((a,i)=>a+num(i.result?.calories),0)
+    + quickLog.filter(i=>entryDay(i)===day).reduce((a,i)=>a+num(i.calories),0);
+  const last7 = [...Array(7)].map((_,i)=>addDays(nowDate, i-6));
+  const calHistory = last7.map(d=>intakeFor(dayKeyOf(d)));
+  const calLabels  = last7.map((d,i)=>i===6 ? "Today" : SHORT_DAY[d.getDay()]);
+  const weekStarts = [...Array(7)].map((_,i)=>addDays(weekStart, (i-6)*7));
+  const wkHistory  = weekStarts.map(ws=>{ const a=dayKeyOf(ws), b=dayKeyOf(addDays(ws,6)); return workoutLog.filter(w=>w.date && w.date>=a && w.date<=b).length; });
+  const wkLabels   = weekStarts.map((d,i)=>i===6 ? "This wk" : `${d.getDate()}/${d.getMonth()+1}`);
 
   // ── Google Fit OAuth token from URL hash ──
   useEffect(()=>{
@@ -1981,7 +2081,7 @@ export default function ApexFitUnified() {
   // ── AI helpers ──
   const getAISuggestion = async () => {
     setAiLoading(true); setAiSuggestion(null);
-    const ctx = `User: ${profile?.name||"Athlete"}, Goal: ${profile?.goal}, Level: ${profile?.level}, Weight: ${profile?.weight}→${profile?.target}kg. Streak: ${streak}d. Workouts done: ${completedWorkouts.length}.`;
+    const ctx = `User: ${profile?.name||"Athlete"}, Goal: ${profile?.goal}, Level: ${profile?.level}, Weight: ${profile?.weight}→${profile?.target}kg. Streak: ${streak}d. Workouts done: ${workoutLog.length}.`;
     try {
       const text = await callClaude([{role:"user",content:`${ctx}\nGive a personalized recommendation: 1) workout to do today & why, 2) one nutrition tip, 3) one motivational insight. Under 100 words total.`}]);
       setAiSuggestion(text);
@@ -2037,17 +2137,9 @@ export default function ApexFitUnified() {
   };
   const finishWorkout = () => {
     const now = new Date();
-    const todayIdx = now.getDay();
-    const dateStr = now.toISOString().slice(0,10);
-    let wasFirstToday = false;
-
-    if (activeWorkout && !completedWorkouts.includes(activeWorkout.id)) {
-      setCompletedWorkouts(p=>[...p, activeWorkout.id]);
-      // Update streak & today's completed day
-      wasFirstToday = !completedDays.includes(todayIdx);
-      setCompletedDays(p => p.includes(todayIdx) ? p : [...p, todayIdx]);
-      setStreak(s => s + (completedDays.includes(todayIdx) ? 0 : 1));
-    }
+    const dateStr = dayKeyOf(now);
+    const wasFirstToday = !workoutDays.has(dateStr);
+    if (activeWorkout) setWorkoutLog(p=>[...p, { id:activeWorkout.id, date:dateStr, ts:now.getTime() }].slice(-2000));
 
     // ── Detect PRs by comparing logged sets against history BEFORE we persist them ──
     const prs = [];
@@ -2375,7 +2467,7 @@ export default function ApexFitUnified() {
             >{profile.name?.[0]?.toUpperCase()||"A"}</div>
             {showResetHint && (
               <div style={{ position:"absolute", top:42, right:0, background:"rgba(13,13,26,0.98)", border:"1px solid rgba(255,255,255,0.08)", borderRadius:12, padding:"10px 14px", minWidth:180, zIndex:200, boxShadow:"0 8px 32px rgba(0,0,0,0.5)" }}>
-                <div style={{ fontFamily:"'Manrope Variable',sans-serif", fontSize:11, color:"var(--text2)", marginBottom:8 }}>Signed in as <strong style={{color:"var(--text)"}}>{profile.name}</strong></div>
+                <div style={{ fontFamily:"'Manrope Variable',sans-serif", fontSize:11, color:"var(--text2)", marginBottom:8 }}>Profile: <strong style={{color:"var(--text)"}}>{profile.name}</strong></div>
                 <button onClick={()=>{ setProfile(null); setShowResetHint(false); }}
                   style={{ width:"100%", background:"rgba(167,139,250,0.10)", border:"1px solid rgba(167,139,250,0.25)", borderRadius:8, padding:"8px 10px", color:"#c4b5fd", fontFamily:"'Manrope Variable',sans-serif", fontSize:12, fontWeight:700, cursor:"pointer", display:"flex", alignItems:"center", gap:6, marginBottom:6 }}>
                   <RotateCcw size={13} strokeWidth={2}/> View Onboarding
@@ -2550,13 +2642,13 @@ export default function ApexFitUnified() {
             <Card style={{ padding:16 }}>
               <div style={{ display:"flex", justifyContent:"space-between", marginBottom:12 }}>
                 <span style={{ fontWeight:600, fontSize:13 }}>Weekly Progress</span>
-                <span style={{ fontSize:11, color:"var(--brand2)" }}>{completedDays.length}/7 days</span>
+                <span style={{ fontSize:11, color:"var(--brand2)" }}>{completedDays.length}/{parseInt(profile.days||4)} workouts</span>
               </div>
               <div style={{ display:"flex", gap:6 }}>
                 {WEEK.map((d,i)=>(
                   <div key={d} style={{ flex:1, display:"flex", flexDirection:"column", alignItems:"center", gap:5 }}>
-                    <div style={{ width:"100%", aspectRatio:"1", borderRadius:7, background:completedDays.includes(i)?"linear-gradient(135deg,var(--brand),var(--brand2))":i===5?"var(--border)":"#0f0f1a", display:"flex", alignItems:"center", justifyContent:"center", fontSize:10, color:completedDays.includes(i)?"#fff":"var(--border2)", fontWeight:700 }}>
-                      {completedDays.includes(i)?"✓":i===5?"·":""}
+                    <div style={{ width:"100%", aspectRatio:"1", borderRadius:7, background:completedDays.includes(i)?"linear-gradient(135deg,var(--brand),var(--brand2))":"rgba(255,255,255,0.04)", outline: weekKeys[i]===todayStrKey?"1.5px solid rgba(255,255,255,0.35)":"none", outlineOffset:-1.5, display:"flex", alignItems:"center", justifyContent:"center", fontSize:10, color:completedDays.includes(i)?"#fff":"var(--border2)", fontWeight:700 }}>
+                      {completedDays.includes(i)?"✓":""}
                     </div>
                     <span style={{ fontSize:8, color:"var(--border2)", fontWeight:700 }}>{d}</span>
                   </div>
@@ -2567,10 +2659,10 @@ export default function ApexFitUnified() {
             {/* Quick stats */}
             <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:10 }}>
               {[
-                { label:"Cal Burned", value:completedWorkouts.reduce((a,id)=>a+(allWorkouts.find(w=>w.id===id)?.calories||0),0), unit:"kcal", Icon:Flame, color:"var(--brand)" },
-                { label:"Workouts",   value:completedWorkouts.length+14, unit:"total", Icon:Dumbbell, color:"var(--brand2)" },
-                { label:"Protein",    value:totalPro, unit:`/${150}g`, Icon:Layers, color:"#a78bfa" },
-                { label:"To Goal",    value:Math.abs((profile.weight||84)-(profile.target||75)), unit:"kg left", Icon:Target, color:"#4ade80" },
+                { label:"Cal Burned", value:workoutsThisWeek.reduce((a,w)=>a+(allWorkouts.find(x=>x.id===w.id)?.calories||0),0), unit:"kcal this week", Icon:Flame, color:"var(--brand)" },
+                { label:"Workouts",   value:workoutLog.length, unit:"total", Icon:Dumbbell, color:"var(--brand2)" },
+                { label:"Protein",    value:totalPro, unit:`/${TGT.protein}g`, Icon:Layers, color:"#a78bfa" },
+                { label:"To Goal",    value:currentWeight && targetWeight ? round1(Math.abs(currentWeight-targetWeight)) : "–", unit:"kg left", Icon:Target, color:"#4ade80" },
               ].map(s=>(
                 <Card key={s.label} style={{ padding:14 }}>
                   <div style={{ marginBottom:8 }}><s.Icon size={18} color={s.color} strokeWidth={2}/></div>
@@ -2583,11 +2675,11 @@ export default function ApexFitUnified() {
             {/* Calories + macros */}
             <Card style={{ padding:16 }}>
               <div style={{ display:"flex", alignItems:"center", gap:16 }}>
-                <DonutRing value={totalCal} max={2000} color="var(--brand)" size={84}/>
+                <DonutRing value={totalCal} max={TGT.calories} color="var(--brand)" size={84}/>
                 <div style={{ flex:1 }}>
                   <div style={{ fontWeight:700, marginBottom:3, fontSize:14 }}>Daily Calories</div>
-                  <div style={{ fontSize:12, color:"#7878a0", marginBottom:10 }}>{totalCal} / 2000 kcal</div>
-                  {[{l:"Protein",v:totalPro,m:150,c:"#a78bfa"},{l:"Carbs",v:totalCarbs,m:200,c:"#ffd700"},{l:"Fat",v:totalFat,m:65,c:"var(--brand2)"}].map(m=>(
+                  <div style={{ fontSize:12, color:"#7878a0", marginBottom:10 }}>{totalCal} / {TGT.calories} kcal</div>
+                  {[{l:"Protein",v:totalPro,m:TGT.protein,c:"#a78bfa"},{l:"Carbs",v:totalCarbs,m:TGT.carbs,c:"#ffd700"},{l:"Fat",v:totalFat,m:TGT.fat,c:"var(--brand2)"}].map(m=>(
                     <div key={m.l} style={{ display:"flex", alignItems:"center", gap:8, marginBottom:6 }}>
                       <span style={{ width:38, fontSize:10, color:"#9090b8" }}>{m.l}</span>
                       <div style={{ flex:1 }}><ProgressBar value={m.v} max={m.m} color={m.c}/></div>
@@ -2610,9 +2702,9 @@ export default function ApexFitUnified() {
                   <div style={{ fontFamily:"'Unbounded Variable',sans-serif", fontSize:18, color:"var(--brand)" }}>{profile.weight||84}</div>
                 </div>
                 <div style={{ flex:1 }}>
-                  <ProgressBar value={Math.abs((profile.weight||84)-80.5)} max={Math.abs((profile.weight||84)-(profile.target||75))||1}/>
+                  <ProgressBar value={goalPct} max={100}/>
                   <div style={{ fontSize:10, color:"#9090b8", textAlign:"center", marginTop:4 }}>
-                    {pct(Math.abs((profile.weight||84)-80.5), Math.abs((profile.weight||84)-(profile.target||75))||1)}% complete
+                    {goalPct}% complete{currentWeight && startWeight && currentWeight!==startWeight ? ` · now ${currentWeight} kg` : ""}
                   </div>
                 </div>
                 <div style={{ textAlign:"center" }}>
@@ -2926,9 +3018,9 @@ export default function ApexFitUnified() {
           <div style={{ display:"flex", flexDirection:"column", gap:14 }}>
             <div style={{ fontFamily:"'Unbounded Variable',sans-serif", fontWeight:900, fontSize:"clamp(18px, 5.4vw, 24px)", letterSpacing:0, textTransform:"uppercase" }}>MEAL PLAN</div>
             <Card style={{ padding:16, display:"flex", alignItems:"center", gap:14 }}>
-              <DonutRing value={totalCal} max={2000} color="var(--brand)" size={72}/>
+              <DonutRing value={totalCal} max={TGT.calories} color="var(--brand)" size={72}/>
               <div style={{ flex:1 }}>
-                {[{l:"Calories",v:totalCal,m:2000,c:"var(--brand)"},{l:"Protein",v:totalPro,m:150,c:"#a78bfa"}].map(m=>(
+                {[{l:"Calories",v:totalCal,m:TGT.calories,c:"var(--brand)"},{l:"Protein",v:totalPro,m:TGT.protein,c:"#a78bfa"}].map(m=>(
                   <div key={m.l} style={{ marginBottom:8 }}>
                     <div style={{ display:"flex", justifyContent:"space-between", fontSize:12, marginBottom:4 }}>
                       <span style={{ color:"#9090b8" }}>{m.l}</span>
@@ -3344,6 +3436,16 @@ export default function ApexFitUnified() {
 
                 {gfitError && <Card style={{ padding:14, borderColor:"rgba(255,77,77,0.3)" }}><div style={{ fontSize:13, color:"#ff8888" }}>⚠️ {gfitError}</div></Card>}
 
+                {!IS_NATIVE && (
+                  <Card style={{ padding:14, borderColor:"rgba(255,210,63,0.35)", background:"rgba(255,210,63,0.05)" }}>
+                    <div style={{ fontSize:13, color:"var(--text)", lineHeight:1.55 }}>
+                      {GFIT_RETIRED
+                        ? "Google has shut down Google Fit, so watch sync is no longer available on the website. It's available in the Apex Fit Android app, which reads Samsung Health."
+                        : "Google is shutting down Google Fit at the end of 2026, so watch sync on the website stops then. Watch sync continues in the Apex Fit Android app."}
+                    </div>
+                  </Card>
+                )}
+
                 {/* Hero connection card */}
                 <Card style={{ padding:24, borderColor:"rgba(255,61,46,0.25)", background:"linear-gradient(135deg,rgba(255,61,46,0.06),transparent 60%)" }}>
                   <div style={{ display:"flex", alignItems:"center", gap:14, marginBottom:16 }}>
@@ -3372,9 +3474,9 @@ export default function ApexFitUnified() {
                     ))}
                   </div>
 
-                  <PrimaryBtn onClick={connectGfit} disabled={!gfitClientId.trim()||gfitConnecting} style={{ display:"flex", alignItems:"center", justifyContent:"center", gap:8 }}>
+                  {!(GFIT_RETIRED && !IS_NATIVE) && <PrimaryBtn onClick={connectGfit} disabled={!gfitClientId.trim()||gfitConnecting} style={{ display:"flex", alignItems:"center", justifyContent:"center", gap:8 }}>
                     {gfitConnecting ? (IS_NATIVE ? "Connecting…" : "Redirecting to Google…") : (<><Watch size={15} strokeWidth={2.5}/> {IS_NATIVE ? "Connect Samsung Health" : "Connect Google Fit"}</>)}
-                  </PrimaryBtn>
+                  </PrimaryBtn>}
 
                   <div style={{ fontSize:11, color:"var(--text3)", textAlign:"center", marginTop:12, lineHeight:1.5 }}>
                     {IS_NATIVE ? "Samsung Health will ask for permission to share your data." : "Google will ask for permission to share your fitness data."}<br/>
@@ -3500,9 +3602,8 @@ export default function ApexFitUnified() {
             <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr 1fr", gap:10 }}>
               {[
                 {label:"Streak",  value:streak,                       unit:"days",  Icon:Flame,    color:"var(--brand2)"},
-                {label:"Workouts",value:completedWorkouts.length,      unit:"workouts", Icon:Dumbbell, color:"var(--brand)"},
-                (()=>{ const lost = weightHistory.length>1 ? Math.round((weightHistory[0]-weightHistory[weightHistory.length-1])*10)/10 : 0;
-                       return {label:"Lost", value: lost>=0 ? lost : `+${-lost}`, unit: lost>=0 ? "kg lost" : "kg gained", Icon:TrendingDown, color:"#4ade80"}; })(),
+                {label:"Workouts",value:workoutLog.length,             unit:"workouts", Icon:Dumbbell, color:"var(--brand)"},
+                {label:"Lost", value: weightChange>=0 ? weightChange : `+${-weightChange}`, unit: weightChange>=0 ? "kg lost" : "kg gained", Icon:TrendingDown, color:"#4ade80"},
               ].map(s=>(
                 <Card key={s.label} style={{ padding:12, textAlign:"center" }}>
                   <div style={{ display:"flex", justifyContent:"center", marginBottom:4 }}><s.Icon size={17} color={s.color} strokeWidth={2}/></div>
@@ -3515,48 +3616,66 @@ export default function ApexFitUnified() {
             <Card style={{ padding:16 }}>
               <div style={{ display:"flex", justifyContent:"space-between", marginBottom:10 }}>
                 <span style={{ fontWeight:700, fontSize:14 }}>Weight (kg)</span>
-                <span style={{ fontSize:12, color:"#4ade80" }}>↓ {Math.round((weightHistory[0]-weightHistory[weightHistory.length-1])*10)/10} kg</span>
+                {weightChange!==0 && <span style={{ fontSize:12, color: weightChange>0?"#4ade80":"#ffd23f" }}>{weightChange>0?"↓":"↑"} {Math.abs(weightChange)} kg since start</span>}
               </div>
-              <Sparkline data={weightHistory} color="var(--brand)"/>
-              <div style={{ display:"flex", justifyContent:"space-between", marginTop:4 }}>
-                {WEEK.map(d=><span key={d} style={{ fontSize:9, color:"#8080a8" }}>{d}</span>)}
+              {weightLog.length >= 2
+                ? <>
+                    <Sparkline data={weightHistory} color="var(--brand)"/>
+                    <div style={{ display:"flex", justifyContent:"space-between", marginTop:4, fontSize:9, color:"#8080a8" }}>
+                      <span>{weightLog[0].date.slice(5).split("-").reverse().join("/")}</span>
+                      <span>{weightLog[weightLog.length-1].date.slice(5).split("-").reverse().join("/")}</span>
+                    </div>
+                  </>
+                : <div style={{ fontSize:12, color:"var(--text2)", lineHeight:1.5, padding:"6px 0 2px" }}>
+                    {weightLog.length===1 ? "Log your weight again on another day to see your trend." : "Log your weight to start tracking your progress."}
+                  </div>}
+              <div style={{ display:"flex", gap:8, marginTop:12 }}>
+                <input type="number" inputMode="decimal" placeholder={currentWeight ? `${currentWeight} kg` : "Weight in kg"} value={weightInput}
+                  onChange={e=>setWeightInput(e.target.value)} style={{ flex:1, padding:"9px 12px", fontSize:14 }}/>
+                <PrimaryBtn onClick={()=>{ if (logWeight(weightInput)) setWeightInput(""); }} disabled={!weightInput} style={{ width:"auto", padding:"9px 16px" }}>Log</PrimaryBtn>
               </div>
             </Card>
 
             <Card style={{ padding:16 }}>
               <div style={{ fontWeight:700, fontSize:14, marginBottom:12 }}>Daily Calories</div>
-              <BarChart data={calHistory} labels={WEEK} color="var(--brand2)"/>
+              <BarChart data={calHistory} labels={calLabels} color="var(--brand2)"/>
             </Card>
 
             <Card style={{ padding:16 }}>
               <div style={{ fontWeight:700, fontSize:14, marginBottom:12 }}>Workout Sessions / Week</div>
-              <BarChart data={wkHistory} labels={["W1","W2","W3","W4","W5","W6","W7"]} color="#a78bfa"/>
+              <BarChart data={wkHistory} labels={wkLabels} color="#a78bfa"/>
             </Card>
 
             <Card style={{ padding:16 }}>
               <div style={{ fontWeight:700, fontSize:14, marginBottom:14 }}>Body Measurements</div>
               {[
-                {label:"Weight",current:"80.5 kg",start:`${profile.weight||84} kg`,progress:85,color:"var(--brand)"},
-                {label:"Body Fat",current:"18%",start:"22%",progress:72,color:"#ffd700"},
-                {label:"Muscle Mass",current:"66 kg",start:"63 kg",progress:60,color:"#a78bfa"},
-                {label:"BMI",current:"24.1",start:"25.8",progress:78,color:"#00e5ff"},
-              ].map(m=>(
+                currentWeight && {label:"Weight", current:`${currentWeight} kg`, start:startWeight?`${startWeight} kg`:"–", progress:goalPct, color:"var(--brand)", note: targetWeight ? `Goal ${targetWeight} kg` : null},
+                heightCm && currentWeight && {label:"BMI", current:`${bmiOf(currentWeight)}`, start:`${bmiOf(startWeight)}`, progress:Math.max(0,Math.min(100,Math.round((bmiOf(currentWeight)-15)/(35-15)*100))), color:"#00e5ff", note:"Healthy range 18.5–24.9"},
+              ].filter(Boolean).map(m=>(
                 <div key={m.label} style={{ marginBottom:14 }}>
                   <div style={{ display:"flex", justifyContent:"space-between", marginBottom:5 }}>
                     <span style={{ fontSize:13, fontWeight:500 }}>{m.label}</span>
                     <div style={{ fontSize:12, color:"#9090b8" }}><span style={{ color:"#fff", fontWeight:700 }}>{m.current}</span> from {m.start}</div>
                   </div>
                   <ProgressBar value={m.progress} max={100} color={m.color}/>
+                  {m.note && <div style={{ fontSize:11, color:"var(--text3)", marginTop:5 }}>{m.note}</div>}
                 </div>
               ))}
+              {!heightCm && (
+                <div style={{ display:"flex", gap:8, alignItems:"center" }}>
+                  <input type="number" inputMode="numeric" placeholder="Height in cm (for BMI)" value={heightInput}
+                    onChange={e=>setHeightInput(e.target.value)} style={{ flex:1, padding:"9px 12px", fontSize:14 }}/>
+                  <PrimaryBtn onClick={()=>{ const h=Math.round(Number(heightInput)); if (h>=120 && h<=230) { setProfile(p=>({...p, height:h})); setHeightInput(""); } }} disabled={!heightInput} style={{ width:"auto", padding:"9px 16px" }}>Save</PrimaryBtn>
+                </div>
+              )}
             </Card>
 
             <Card style={{ padding:16 }}>
               <div style={{ fontWeight:700, fontSize:14, marginBottom:14 }}>Weekly Targets</div>
               <div style={{ display:"flex", justifyContent:"space-around" }}>
-                <DonutRing value={completedWorkouts.length} max={parseInt(profile.days||4)} color="var(--brand)" label="Workouts"/>
-                <DonutRing value={totalCal} max={2000} color="#ffd700" label="Calories"/>
-                <DonutRing value={totalPro} max={150} color="#a78bfa" label="Protein"/>
+                <DonutRing value={workoutsThisWeek.length} max={parseInt(profile.days||4)} color="var(--brand)" label="Workouts"/>
+                <DonutRing value={totalCal} max={TGT.calories} color="#ffd700" label="Calories"/>
+                <DonutRing value={totalPro} max={TGT.protein} color="#a78bfa" label="Protein"/>
               </div>
             </Card>
 
@@ -3564,12 +3683,12 @@ export default function ApexFitUnified() {
               <div style={{ fontWeight:700, fontSize:14, marginBottom:14 }}>Achievements</div>
               <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:8 }}>
                 {[
-                  {name:"First Workout", Icon:Trophy,      color:"#ffd700",       unlocked:true},
-                  {name:"7-Day Streak",  Icon:Flame,       color:"var(--brand2)", unlocked:true},
-                  {name:"5 kg Down",    Icon:TrendingDown,color:"#4ade80",        unlocked:true},
+                  {name:"First Workout", Icon:Trophy,      color:"#ffd700",       unlocked:workoutLog.length>0},
+                  {name:"7-Day Streak",  Icon:Flame,       color:"var(--brand2)", unlocked:bestStreak>=7},
+                  {name:"5 kg Down",    Icon:TrendingDown,color:"#4ade80",        unlocked:weightChange>=5},
                   {name:"Food Scanner",  Icon:Camera,      color:"#00e5ff",        unlocked:scannedLog.length>0},
                   {name:"AI Builder",    Icon:Cpu,         color:"#a78bfa",        unlocked:customWorkouts.length>0},
-                  {name:"Iron Will",     Icon:Shield,      color:"var(--brand)",   unlocked:completedWorkouts.length+14>=25},
+                  {name:"Iron Will",     Icon:Shield,      color:"var(--brand)",   unlocked:workoutLog.length>=25},
                 ].map(a=>(
                   <div key={a.name} style={{ display:"flex", alignItems:"center", gap:10, padding:"10px 12px", borderRadius:12, background:a.unlocked?"rgba(255,61,46,0.06)":"rgba(255,255,255,0.02)", border:`1px solid ${a.unlocked?"rgba(255,61,46,0.2)":"rgba(255,255,255,0.04)"}`, opacity:a.unlocked?1:0.35, transition:"all 0.3s" }}>
                     <a.Icon size={16} color={a.unlocked?a.color:"var(--text3)"} strokeWidth={2}/>
