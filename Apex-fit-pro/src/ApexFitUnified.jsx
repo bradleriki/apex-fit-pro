@@ -2449,12 +2449,12 @@ export default function ApexFitUnified() {
           </div>
         </div>
         <div style={{ display:"flex", gap:8, alignItems:"center" }}>
-          {/* Streak pill */}
-          <div title={`${streak}-day streak`} style={{ background:"rgba(255,130,0,0.12)", border:"1px solid rgba(255,130,0,0.25)", padding:"5px 10px", borderRadius:100, display:"flex", gap:5, alignItems:"center", whiteSpace:"nowrap" }}>
+          {/* Streak pill (hidden until the first workout) */}
+          {streak > 0 && <div title={`${streak}-day streak`} style={{ background:"rgba(255,130,0,0.12)", border:"1px solid rgba(255,130,0,0.25)", padding:"5px 10px", borderRadius:100, display:"flex", gap:5, alignItems:"center", whiteSpace:"nowrap" }}>
             <Flame size={13} color="#e06800" strokeWidth={2.5}/>
             <span style={{ fontFamily:"'Unbounded Variable',sans-serif", fontWeight:700, color:"#e06800", fontSize:14, letterSpacing:0.5 }}>{streak}</span>
             <span className="wide-only" style={{ fontFamily:"'Manrope Variable',sans-serif", fontSize:10, color:"rgba(255,130,0,0.7)" }}>day streak</span>
-          </div>
+          </div>}
           {/* AI coach button */}
           <button onClick={()=>setChatOpen(true)} style={{ width:34, height:34, borderRadius:10, background:"linear-gradient(135deg,rgba(167,139,250,0.3),rgba(255,61,46,0.3))", border:"1px solid rgba(167,139,250,0.3)", cursor:"pointer", display:"flex", alignItems:"center", justifyContent:"center", backdropFilter:"blur(8px)" }}><Bot size={16} color="#c4b5fd" strokeWidth={2}/></button>
           {/* Avatar with reset on long-press */}
@@ -3727,6 +3727,8 @@ export default function ApexFitUnified() {
           const moodScore   = lastMood   ? ({great:100,good:80,okay:60,low:40,rough:20}[lastMood.mood]||60) : 60;
           const workoutLoad = Math.min(100, completedWorkouts.length * 8);
           const recoveryScore = Math.round((sleepScore*0.4 + stressScore*0.3 + moodScore*0.2 + (100-workoutLoad)*0.1));
+          // Only show a score once something has been logged; otherwise it would come purely from default guesses
+          const hasRecoveryData = !!(lastSleep || lastStress || lastMood);
           const recoveryLabel = recoveryScore>=80?"Optimal":recoveryScore>=60?"Good":recoveryScore>=40?"Moderate":"Rest Day";
           const recoveryColor = recoveryScore>=80?"#4ade80":recoveryScore>=60?"#e06800":recoveryScore>=40?"#a78bfa":"#ff3d2e";
 
@@ -3768,6 +3770,17 @@ export default function ApexFitUnified() {
               {wellnessTab==="overview" && (
                 <div style={{ display:"flex", flexDirection:"column", gap:12 }} className="fadein">
                   {/* Recovery score hero */}
+                  {!hasRecoveryData ? (
+                  <Card style={{ padding:20 }}>
+                    <div className="label" style={{ marginBottom:8 }}>Recovery Score</div>
+                    <div style={{ fontSize:14, color:"var(--text)", lineHeight:1.55, marginBottom:14 }}>Log your sleep, stress or mood to see your recovery score.</div>
+                    <div style={{ display:"flex", gap:8, flexWrap:"wrap" }}>
+                      {[["sleep","Log sleep"],["stress","Log stress"],["mood","Log mood"]].map(([t,l])=>(
+                        <GhostBtn key={t} onClick={()=>setWellnessTab(t)} style={{ padding:"8px 14px", fontSize:12 }}>{l}</GhostBtn>
+                      ))}
+                    </div>
+                  </Card>
+                  ) : (
                   <Card style={{ padding:20, background:`linear-gradient(135deg,${recoveryColor}18,transparent)`, border:`1px solid ${recoveryColor}44` }}>
                     <div style={{ display:"flex", alignItems:"center", gap:16 }}>
                       <DonutRing value={recoveryScore} max={100} color={recoveryColor} size={88}/>
@@ -3779,6 +3792,7 @@ export default function ApexFitUnified() {
                       </div>
                     </div>
                   </Card>
+                  )}
 
                   {/* 4 quick stats */}
                   <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:10 }}>
