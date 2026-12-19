@@ -638,7 +638,7 @@ function nutritionTargets(p, currentKg) {
   const protein = Math.round(proteinKg * (goal==="lose" || goal==="muscle" ? 2.0 : 1.6));
   const fat     = Math.round(calories*0.27/9);
   const carbs   = Math.max(0, Math.round((calories - protein*4 - fat*9)/4));
-  return { calories, protein, carbs, fat };
+  return { calories, protein, carbs, fat, tdee: Math.round(bmr*activity) };
 }
 
 const ONBOARDING = [
@@ -1987,7 +1987,7 @@ export default function ApexFitUnified() {
         const latest = samples[samples.length-1];
         hrStats.current = latest ? latest.bpm : 0;
         setGfitHrAt(latest ? latest.t : null);
-        setGfitData({ steps:Math.round(d.steps||0), calories:Math.round(d.calories||0), heartRate:hrStats.current, distance:Math.round((d.distance||0)/100)/10, activeMinutes:Math.round(d.activeMinutes||0), weeklySteps:d.weeklySteps||[], weeklyCalories:d.weeklyCalories||[], weeklyHR:[], hrStats });
+        setGfitData({ steps:Math.round(d.steps||0), calories:Math.round(d.calories||0), activeCalories:d.activeCalories!=null ? Math.round(d.activeCalories) : null, heartRate:hrStats.current, distance:Math.round((d.distance||0)/100)/10, activeMinutes:Math.round(d.activeMinutes||0), weeklySteps:d.weeklySteps||[], weeklyCalories:d.weeklyCalories||[], weeklyHR:[], hrStats });
         const entries = (d.sleep||[]).map(n=>({ date:n.date, hours:Number(n.hours) })).sort((a,b)=>b.date.localeCompare(a.date));
         setGfitSleep({ entries, lastNight: entries[0]||null });
         if (entries.length) {
@@ -3535,7 +3535,11 @@ export default function ApexFitUnified() {
                   <div style={{ fontWeight:700, fontSize:14, marginBottom:16 }}>Today's Activity</div>
                   <div style={{ display:"flex", justifyContent:"space-around" }}>
                     <WearableRing value={gfitLoading?0:gfitData.steps}         max={10000} color="var(--brand)" label="Steps"   size={78}/>
-                    <WearableRing value={gfitLoading?0:gfitData.calories}      max={600}   color="var(--brand2)" label="Calories" unit="kcal" size={78}/>
+                    {gfitData.activeCalories!=null
+                      // App (Samsung Health): calories from movement, against a 500 kcal daily goal
+                      ? <WearableRing value={gfitLoading?0:gfitData.activeCalories} max={500} color="var(--brand2)" label="Calories" unit="active kcal" size={78}/>
+                      // Website (Google Fit): total burn only, so measure against the estimated full-day burn
+                      : <WearableRing value={gfitLoading?0:gfitData.calories} max={TGT.tdee} color="var(--brand2)" label="Calories" unit="kcal" size={78}/>}
                     <WearableRing value={gfitLoading?0:gfitData.activeMinutes} max={60}    color="#4ade80" label="Active"   unit="min"  size={78}/>
                   </div>
                 </Card>

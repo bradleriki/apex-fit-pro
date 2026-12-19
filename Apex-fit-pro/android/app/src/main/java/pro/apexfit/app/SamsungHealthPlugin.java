@@ -105,7 +105,7 @@ public class SamsungHealthPlugin extends Plugin {
     }
 
     /**
-     * Today's totals, the last 24h of heart-rate samples, 7-day step/calorie history and sleep.
+     * Today's totals (calories = total burn incl. resting; activeCalories = movement only), the last 24h of heart-rate samples, 7-day step/calorie history and sleep.
      * Times are epoch milliseconds; distance is in metres.
      */
     @PluginMethod
@@ -126,6 +126,9 @@ public class SamsungHealthPlugin extends Plugin {
                     DataType.StepsType.TOTAL.getRequestBuilder().setLocalTimeFilter(today).build())));
                 result.put("calories", sumNumbers(aggregate(
                     DataType.ActivitySummaryType.TOTAL_CALORIES_BURNED.getRequestBuilder().setLocalTimeFilter(today).build())));
+                // Calories from movement/exercise only (the total above includes resting burn)
+                result.put("activeCalories", sumNumbers(aggregate(
+                    DataType.ActivitySummaryType.TOTAL_ACTIVE_CALORIES_BURNED.getRequestBuilder().setLocalTimeFilter(today).build())));
                 result.put("distance", sumNumbers(aggregate(
                     DataType.ActivitySummaryType.TOTAL_DISTANCE.getRequestBuilder().setLocalTimeFilter(today).build())));
                 long activeMinutes = 0;
