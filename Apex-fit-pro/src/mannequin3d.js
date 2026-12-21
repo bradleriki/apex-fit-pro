@@ -4,52 +4,84 @@ import * as THREE from "three";
 
 const R = Math.PI / 180;
 
-import { DEMOS } from "./demos3d";
-export { DEMOS, demoForName } from "./demos3d";
+import { DEMOS } from "./demos3d.js";
+export { DEMOS, demoForName } from "./demos3d.js";
 
-// ── Mannequin ────────────────────────────────────────────────────────────────
+// ── Figure ───────────────────────────────────────────────────────────────────
+// A stylised athlete built from shaped (lathed) limbs: skin, T-shirt, shorts and trainers.
+// The skeleton (joint positions and lengths) is unchanged, so every animation still fits.
 function buildMannequin() {
-  const body  = new THREE.MeshStandardMaterial({ color: 0xd9d5ea, roughness: 0.5, metalness: 0.05 });
-  const torsoM = new THREE.MeshStandardMaterial({ color: 0xc4bfdc, roughness: 0.45, metalness: 0.08 });
-  const joint = new THREE.MeshStandardMaterial({ color: 0xff5a2e, roughness: 0.35, metalness: 0.1, emissive: 0x501400, emissiveIntensity: 0.6 });
-  const dark  = new THREE.MeshStandardMaterial({ color: 0x1b1930, roughness: 0.3, metalness: 0.2 });
+  const std = (color, roughness = 0.6, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness, metalness: 0.02, ...extra });
+  const skin = std(0xc68c69, 0.55), shirt = std(0xff5a2e, 0.7), shorts = std(0x24223c, 0.75),
+        shoe = std(0xf2f0ec, 0.45), sole = std(0x2c2b36, 0.8), hair = std(0x2b1c14, 0.85), eye = std(0x1a1414, 0.3);
   const shadow = m => { m.castShadow = true; return m; };
   const J = {}, M = {};
 
-  const capsule = (len, r, mat) => shadow(new THREE.Mesh(new THREE.CapsuleGeometry(r, Math.max(0.001, len - 2 * r), 6, 14), mat));
-  const sphere = (r, mat) => shadow(new THREE.Mesh(new THREE.SphereGeometry(r, 18, 14), mat));
-  // A limb segment hanging down from its joint; returns the joint group
-  const limb = (name, len, r, mat, withBall = true) => {
-    const g = new THREE.Group(); g.name = name;
-    const m = capsule(len, r, mat); m.position.y = -len / 2; g.add(m);
-    if (withBall) g.add(sphere(r * 1.12, joint));
-    J[name] = g; return g;
+  // Smooth radius profile [[t, r], ...] (t 0 = top of the part, 1 = bottom)
+  const radiusAt = (prof, t) => {
+    let i = 0; while (i < prof.length - 2 && t > prof[i + 1][0]) i++;
+    const [t0, r0] = prof[i], [t1, r1] = prof[i + 1], u = Math.min(1, Math.max(0, (t - t0) / (t1 - t0 || 1)));
+    return r0 + (r1 - r0) * (0.5 - 0.5 * Math.cos(Math.PI * u));
   };
+  // Lathed part spanning y = yTop down to yTop - len; sx/sz flatten the round cross-section
+  const shaped = (len, prof, mat, { yTop = 0, sx = 1, sz = 1, from = 0, to = 1, round = false } = {}) => {
+    const pts = [], N = 18, C = 7;
+    const yB = yTop - to * len, yT = yTop - from * len, rB = radiusAt(prof, to), rT = radiusAt(prof, from);
+    if (round) for (let i = 0; i < C; i++) { const a = (i / C) * Math.PI / 2; pts.push(new THREE.Vector2(Math.max(0.0005, rB * Math.sin(a)), yB - rB * Math.cos(a))); }
+    else pts.push(new THREE.Vector2(0.0005, yB));
+    for (let i = N; i >= 0; i--) { const t = from + (to - from) * (i / N); pts.push(new THREE.Vector2(radiusAt(prof, t), yTop - t * len)); }
+    if (round) for (let i = C - 1; i >= 0; i--) { const a = (i / C) * Math.PI / 2; pts.push(new THREE.Vector2(Math.max(0.0005, rT * Math.sin(a)), yT + rT * Math.cos(a))); }
+    else pts.push(new THREE.Vector2(0.0005, yT));
+    const m = shadow(new THREE.Mesh(new THREE.LatheGeometry(pts, 22), mat)); m.scale.set(sx, 1, sz); return m;
+  };
+  const blob = (sx, sy, sz, mat, x = 0, y = 0, z = 0) => { const m = shadow(new THREE.Mesh(new THREE.SphereGeometry(1, 20, 14), mat)); m.scale.set(sx, sy, sz); m.position.set(x, y, z); return m; };
+  const group = (name, parent, x = 0, y = 0, z = 0) => { const g = new THREE.Group(); g.name = name; g.position.set(x, y, z); parent.add(g); J[name] = g; return g; };
   const marker = (name, parent, x, y, z, r) => { const o = new THREE.Object3D(); o.position.set(x, y, z); o.userData.r = r; parent.add(o); M[name] = o; };
 
   const root = new THREE.Group(); J.root = root;
   const pelvis = new THREE.Group(); root.add(pelvis);
-  const pelvisMesh = shadow(new THREE.Mesh(new THREE.SphereGeometry(1, 20, 14), torsoM)); pelvisMesh.scale.set(0.17, 0.11, 0.12); pelvis.add(pelvisMesh);
+  // Shorts: hips and glutes
+  pelvis.add(blob(0.172, 0.12, 0.108, shorts, 0, -0.035, 0));
+  pelvis.add(blob(0.15, 0.07, 0.085, shorts, 0, -0.11, -0.005));  // crotch, joins the two legs
+  pelvis.add(blob(0.078, 0.08, 0.068, shorts, 0.062, -0.07, -0.05), blob(0.078, 0.08, 0.068, shorts, -0.062, -0.07, -0.05));
 
-  const spine = new THREE.Group(); spine.name = "spine"; J.spine = spine; pelvis.add(spine);
-  const abdomen = capsule(0.26, 0.12, torsoM); abdomen.position.y = 0.15; spine.add(abdomen);
-  const chest = shadow(new THREE.Mesh(new THREE.SphereGeometry(1, 22, 16), torsoM)); chest.scale.set(0.2, 0.17, 0.13); chest.position.y = 0.37; spine.add(chest);
-  const neck = new THREE.Group(); neck.name = "neck"; neck.position.y = 0.5; J.neck = neck; spine.add(neck);
-  const neckMesh = capsule(0.09, 0.045, body); neckMesh.position.y = 0.04; neck.add(neckMesh);
-  const head = shadow(new THREE.Mesh(new THREE.SphereGeometry(1, 22, 18), body)); head.scale.set(0.1, 0.12, 0.11); head.position.y = 0.17; neck.add(head);
-  const visor = shadow(new THREE.Mesh(new THREE.CapsuleGeometry(0.03, 0.1, 4, 10), dark)); visor.rotation.z = Math.PI / 2; visor.position.set(0, 0.19, 0.085); neck.add(visor);
+  const spine = group("spine", pelvis);
+  // Torso (T-shirt): hips → waist → chest → shoulders; wider than deep
+  spine.add(shaped(0.56, [[0, 0.085], [0.11, 0.15], [0.37, 0.165], [0.66, 0.13], [0.86, 0.135], [1, 0.162]], shirt, { yTop: 0.5, sx: 1.28, sz: 0.86 }));
+  spine.add(blob(0.15, 0.075, 0.05, shirt, 0, 0.37, 0.07));                                                                // chest
+  spine.add(blob(0.15, 0.07, 0.075, shirt, 0, 0.43, -0.03));                                                               // upper back
+  const neck = group("neck", spine, 0, 0.5, 0);
+  neck.add(shaped(0.1, [[0, 0.05], [1, 0.058]], skin, { yTop: 0.1 }));
+  const head = shaped(0.2, [[0, 0.05], [0.15, 0.084], [0.4, 0.094], [0.65, 0.088], [0.85, 0.068], [1, 0.034]], skin, { yTop: 0.255, sz: 1.08, round: true });
+  head.position.z = 0.008; neck.add(head);                              // skull + jaw
+  neck.add(blob(0.016, 0.026, 0.012, skin, 0.093, 0.18, -0.005), blob(0.016, 0.026, 0.012, skin, -0.093, 0.18, -0.005)); // ears
+  const nose = shadow(new THREE.Mesh(new THREE.ConeGeometry(0.016, 0.04, 10), skin)); nose.rotation.x = Math.PI / 2; nose.position.set(0, 0.165, 0.11); neck.add(nose);
+  neck.add(blob(0.012, 0.01, 0.007, eye, 0.034, 0.19, 0.1), blob(0.012, 0.01, 0.007, eye, -0.034, 0.19, 0.1));   // eyes
+  neck.add(blob(0.1, 0.082, 0.11, hair, 0, 0.245, -0.012));          // hair
 
   for (const [s, x] of [["L", 1], ["R", -1]]) {
-    const sh = limb("sh" + s, 0.29, 0.05, body); sh.position.set(0.2 * x, 0.44, 0); spine.add(sh);
-    const el = limb("el" + s, 0.27, 0.042, body); el.position.y = -0.29; sh.add(el);
-    const hand = sphere(0.048, body); hand.position.y = -0.3; el.add(hand);
-    marker("elbow" + s, el, 0, 0, 0, 0.05); marker("hand" + s, el, 0, -0.3, 0, 0.048);
+    // Arm: shoulder (sleeve), biceps tapering to the elbow, forearm, hand with thumb
+    const sh = group("sh" + s, spine, 0.2 * x, 0.44, 0);
+    sh.add(blob(0.077, 0.07, 0.072, shirt, 0.008 * x, -0.005, 0));
+    sh.add(shaped(0.29, [[0, 0.064], [0.32, 0.062], [0.62, 0.052], [1, 0.043]], skin, { sz: 0.92, round: true }));
+    sh.add(shaped(0.29, [[0, 0.075], [0.3, 0.071], [1, 0.06]], shirt, { sz: 0.95, to: 0.36 }));     // sleeve
+    const el = group("el" + s, sh, 0, -0.29, 0);
+    el.add(shaped(0.26, [[0, 0.043], [0.28, 0.049], [1, 0.032]], skin, { sx: 1.1, sz: 0.88, round: true }));
+    el.add(blob(0.037, 0.056, 0.022, skin, 0, -0.302, 0.004));                                               // palm + fingers
+    const thumb = shadow(new THREE.Mesh(new THREE.CapsuleGeometry(0.011, 0.03, 4, 8), skin)); thumb.position.set(-0.024 * x, -0.285, 0.016); thumb.rotation.z = 0.5 * x; el.add(thumb);
+    marker("elbow" + s, el, 0, 0, 0, 0.045); marker("hand" + s, el, 0, -0.31, 0, 0.03);
 
-    const hip = limb("hip" + s, 0.44, 0.07, body); hip.position.set(0.095 * x, -0.04, 0); pelvis.add(hip);
-    const kn = limb("kn" + s, 0.43, 0.055, body); kn.position.y = -0.44; hip.add(kn);
-    const ankle = new THREE.Group(); ankle.name = "foot" + s; ankle.position.y = -0.43; kn.add(ankle); J["foot" + s] = ankle;
-    const foot = capsule(0.24, 0.04, body); foot.rotation.x = Math.PI / 2; foot.position.set(0, -0.045, 0.065); ankle.add(foot);
-    marker("heel" + s, ankle, 0, -0.045, -0.04, 0.04); marker("toe" + s, ankle, 0, -0.045, 0.165, 0.04);
+    // Leg: shorts over the thigh, knee, calf tapering to the ankle, trainer
+    const hip = group("hip" + s, pelvis, 0.095 * x, -0.04, 0);
+    hip.add(shaped(0.44, [[0, 0.04], [0.07, 0.1], [0.3, 0.096], [0.75, 0.073], [1, 0.058]], skin, { sz: 0.95, round: true }));
+    hip.add(shaped(0.44, [[0, 0.04], [0.07, 0.112], [0.5, 0.104]], shorts, { to: 0.5 }));                                // shorts leg
+    const kn = group("kn" + s, hip, 0, -0.44, 0);
+    kn.add(shaped(0.43, [[0, 0.056], [0.24, 0.068], [0.7, 0.045], [1, 0.037]], skin, { sz: 0.95, round: true }));
+    kn.add(shaped(0.43, [[0, 0.044], [1, 0.041]], std(0xf2f0ec, 0.8), { from: 0.84, to: 1 }));          // sock
+    const ankle = group("foot" + s, kn, 0, -0.43, 0);
+    const upper = shadow(new THREE.Mesh(new THREE.CapsuleGeometry(0.044, 0.17, 6, 14), shoe)); upper.rotation.x = Math.PI / 2; upper.scale.set(1, 1, 0.82); upper.position.set(0, -0.045, 0.065); ankle.add(upper);
+    const sole_ = shadow(new THREE.Mesh(new THREE.CapsuleGeometry(0.047, 0.18, 6, 14), sole)); sole_.rotation.x = Math.PI / 2; sole_.scale.set(1.02, 1, 0.35); sole_.position.set(0, -0.078, 0.065); ankle.add(sole_);
+    marker("heel" + s, ankle, 0, -0.06, -0.035, 0.035); marker("toe" + s, ankle, 0, -0.06, 0.165, 0.035);
   }
   return { root, J, M };
 }
@@ -149,7 +181,7 @@ export function mountExercise3D(container, id, opts = {}) {
   const scene = new THREE.Scene();
   scene.add(new THREE.HemisphereLight(0xe8e4ff, 0x2a1a30, 1.1));
   const key = new THREE.DirectionalLight(0xffffff, 2.2); key.position.set(2.2, 4, 2.6); key.castShadow = true;
-  key.shadow.mapSize.set(1024, 1024); Object.assign(key.shadow.camera, { left: -2, right: 2, top: 2, bottom: -2, near: 0.5, far: 12 }); key.shadow.radius = 6;
+  key.shadow.mapSize.set(1024, 1024); Object.assign(key.shadow.camera, { left: -2, right: 2, top: 2, bottom: -2, near: 0.5, far: 12 }); key.shadow.radius = 6; key.shadow.bias = -0.0004; key.shadow.normalBias = 0.025;
   scene.add(key);
   const rim = new THREE.DirectionalLight(0xff6a3d, 1.2); rim.position.set(-3, 2.5, -2.5); scene.add(rim);
 
@@ -167,7 +199,9 @@ export function mountExercise3D(container, id, opts = {}) {
   const anchor0 = [0, 0];
 
   const camera = new THREE.PerspectiveCamera(32, 1, 0.1, 50);
-  let az = demo.view.az * R; const el = demo.view.el * R, dist = demo.view.dist;
+  const view = { ...demo.view, ...(opts.view || {}) };
+  if (opts.view?.target) target.set(...opts.view.target);
+  let az = view.az * R; const el = view.el * R, dist = view.dist;
   const placeCamera = () => {
     camera.position.set(target.x + dist * Math.cos(el) * Math.sin(az), target.y + dist * Math.sin(el), target.z + dist * Math.cos(el) * Math.cos(az));
     camera.lookAt(target);
