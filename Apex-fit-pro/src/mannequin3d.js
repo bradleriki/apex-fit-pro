@@ -255,6 +255,12 @@ export function mountExercise3D(container, id, opts = {}) {
   };
   raf = requestAnimationFrame(loop);
 
+  if (demo.modelOnly) rig.J.root.visible = false;
+  const showNote = text => { const d = document.createElement("div"); d.textContent = text;
+    d.style.cssText = "position:absolute;left:0;right:0;top:45%;text-align:center;font:600 13px sans-serif;color:#b9b4d6;pointer-events:none";
+    if (getComputedStyle(container).position === "static") container.style.position = "relative";
+    container.appendChild(d); return d; };
+  const loadingNote = demo.modelOnly ? showNote("Loading 3D demo…") : null;
   if (demo.model && opts.models !== false) {
     const base = opts.modelBase || "/3d/";
     Promise.all([loadAthlete(base), loadClip(base, demo.model)]).then(([gltf, clip]) => {
@@ -275,19 +281,23 @@ export function mountExercise3D(container, id, opts = {}) {
       if (top != null && isFinite(foot) && top - foot > 0.1) obj.scale.multiplyScalar(1.75 / (top - foot + 0.03));
       const mixer = new THREE.AnimationMixer(obj); mixer.clipAction(clip).play();
       // ground the lowest point over the cycle and centre the body at the start pose
-      let minY = Infinity; const box = new THREE.Box3();
-      for (let i = 0; i < 8; i++) { mixer.setTime(i / 8 * clip.duration); obj.updateMatrixWorld(true); box.setFromObject(obj, true); minY = Math.min(minY, box.min.y); }
+      let minY = Infinity, maxY = -Infinity; const box = new THREE.Box3();
+      for (let i = 0; i < 12; i++) { mixer.setTime(i / 12 * clip.duration); obj.updateMatrixWorld(true); box.setFromObject(obj, true); minY = Math.min(minY, box.min.y); maxY = Math.max(maxY, box.max.y); }
       mixer.setTime(0); obj.updateMatrixWorld(true); box.setFromObject(obj, true);
       const c = box.getCenter(new THREE.Vector3()), size = box.getSize(new THREE.Vector3());
       holder.position.set(-c.x, -minY, -c.z);
-      if (!opts.view?.target) target.set(0, Math.max(0.25, size.y * 0.45), 0);
+      // aim at the middle of the whole movement's height range (e.g. a burpee's plank and jump)
+      if (!opts.view?.target) target.set(0, Math.max(0.25, (maxY - minY) * 0.47), 0);
       if (demo.modelView && !opts.view) { az = demo.modelView.az * R; el = demo.modelView.el * R; dist = demo.modelView.dist; }
       placeCamera();
       rig.J.root.visible = false;
-      mocap = { mixer, clip };
+      mocap = { mixer, clip }; loadingNote?.remove();
       if (fixed != null) draw(fixed);
       opts.onModel?.(true);
-    }).catch(err => { console.warn("3D model unavailable, using mannequin", err); opts.onModel?.(false); });
+    }).catch(err => {
+      console.warn("3D model unavailable", err); opts.onModel?.(false);
+      if (loadingNote) loadingNote.textContent = "Couldn't load this 3D demo. Check your connection.";
+    });
   }
 
   return {
@@ -296,7 +306,7 @@ export function mountExercise3D(container, id, opts = {}) {
     setSpeed(s) { speed = s; },
     get usingModel() { return !!mocap; },
     dispose() {
-      disposed = true; cancelAnimationFrame(raf); ro?.disconnect();
+      disposed = true; cancelAnimationFrame(raf); loadingNote?.remove(); ro?.disconnect();
       window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up);
       scene.traverse(o => { o.geometry?.dispose?.(); if (o.material) { o.material.map?.dispose?.(); o.material.dispose?.(); } });
       renderer.dispose(); renderer.domElement.remove();

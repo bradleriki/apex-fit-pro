@@ -13,6 +13,7 @@ export const DEMOS = {
   squat: {
     name: "Bodyweight Squat", match: ["Squat", "Squats", "Bodyweight Squat", "Air Squat"],
     cycle: 3.2, view: { az: 50, el: 10, dist: 4.3, target: [0, 0.82, 0] },
+    model: "squat", modelView: { az: 40, el: 8, dist: 4.4 },
     contacts: ["heelL", "toeL", "heelR", "toeR"], anchor: ["heelL", "heelR", "toeL", "toeR"],
     keys: [
       { t: 0,    p: { spine: 3, shLa: 9, shRa: 9, elL: 8, elR: 8 } },
@@ -65,6 +66,7 @@ export const DEMOS = {
   jumpingjack: {
     name: "Jumping Jack", match: ["Jumping Jack", "Jumping Jacks", "Star Jump"],
     cycle: 1.3, view: { az: 18, el: 6, dist: 5.0, target: [0, 1.0, 0] },
+    model: "jumpingjack", modelView: { az: 18, el: 6, dist: 5.2 }, modelSlow: 1.6,
     contacts: ["heelL", "toeL", "heelR", "toeR"], anchor: ["heelL", "heelR", "toeL", "toeR"],
     keys: [
       { t: 0,    p: { shLa: 8, shRa: 8, elL: 6, elR: 6 } },
@@ -75,6 +77,18 @@ export const DEMOS = {
     ],
     cues: ["Start tall, feet together", "Jump feet out as arms sweep overhead", "Land softly on the balls of your feet", "Keep a steady rhythm"],
   },
+};
+
+// Motion-capture-only demos: the mannequin fields are borrowed (never shown; `modelOnly`)
+DEMOS.burpee = {
+  ...DEMOS.squat, modelOnly: true, model: "burpee", modelView: { az: 62, el: 12, dist: 5.0 }, modelSlow: 1.2,
+  name: "Burpee", match: ["Burpee", "Burpees", "Squat Thrust Burpee", "No-Jump Burpee"],
+  cues: ["Squat down and place your hands on the floor", "Jump or step your feet back into a plank", "Bring your feet back under your hips", "Stand and jump, arms overhead"],
+};
+DEMOS.situp = {
+  ...DEMOS.plank, modelOnly: true, model: "situp", modelView: { az: 70, el: 20, dist: 3.5 }, modelSlow: 1.2,
+  name: "Sit-up", match: ["Sit-Up", "Sit-Ups", "Situp", "Situps", "Floor Sit-Up"],
+  cues: ["Lie back, knees bent, feet flat", "Brace your core before you lift", "Curl up through your spine, not by pulling your neck", "Lower back down with control"],
 };
 
 // Find the demo for an exercise name (library entries and workout exercises)
