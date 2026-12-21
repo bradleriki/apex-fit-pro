@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import { Capacitor, registerPlugin } from "@capacitor/core";
+import { DEMOS, demoForName } from "./demos3d";
 import { Home, Dumbbell, Camera, Salad, Watch, BarChart2, Bot, Flame, Zap, ChevronRight, Plus, RotateCcw, X, Send, RefreshCw, Sparkles, CheckCircle2, Play, Pause, Trophy, Target, TrendingDown, Heart, Footprints, Timer, Layers, Wifi, WifiOff, ScanLine, Trash2, ChevronDown, ChevronUp, Shield, Cpu, Swords, Wind, Leaf, Settings, Activity, Moon, Sun, Brain, Smile, Frown, Meh, CloudRain, Stars, BookOpen, BedDouble, AlertCircle } from "lucide-react";
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1359,6 +1360,45 @@ function workoutMet(lib, w) {
 // Calories = MET × body weight (kg) × hours
 const workoutKcal = (lib, w, kg, minutes) => Math.round(workoutMet(lib, w) * (Number(kg)||75) * ((minutes ?? w?.duration ?? 30)/60));
 
+// 3D exercise demo: loads three.js and the mannequin only when shown
+function Exercise3D({ id, onClose }) {
+  const box = useRef(null), handle = useRef(null);
+  const [state, setState] = useState("loading");
+  const [slow, setSlow] = useState(false);
+  useEffect(()=>{
+    let cancelled = false; setState("loading");
+    import("./mannequin3d").then(m=>{
+      if (cancelled || !box.current) return;
+      try { handle.current = m.mountExercise3D(box.current, id); setState("ready"); } catch { setState("error"); }
+    }).catch(()=>{ if (!cancelled) setState("error"); });
+    return ()=>{ cancelled = true; handle.current?.dispose(); handle.current = null; };
+  }, [id]);
+  useEffect(()=>{ handle.current?.setSpeed(slow ? 0.5 : 1); }, [slow, state]);
+  const d = DEMOS[id];
+  const chip = { position:"absolute", padding:"5px 10px", borderRadius:100, background:"rgba(7,6,15,0.7)", border:"1px solid rgba(255,255,255,0.12)", color:"var(--text)", fontSize:11, fontFamily:"'Manrope Variable',sans-serif", fontWeight:700 };
+  return (
+    <Card style={{ padding:0, overflow:"hidden" }}>
+      <div style={{ position:"relative", background:"radial-gradient(ellipse at 50% 80%, rgba(255,77,46,0.10), transparent 70%)" }}>
+        <div ref={box} style={{ width:"100%", height:290 }}/>
+        {state!=="ready" && <div style={{ position:"absolute", inset:0, display:"flex", alignItems:"center", justifyContent:"center", fontSize:13, color:"var(--text2)" }}>{state==="loading" ? "Loading 3D…" : "3D isn't supported on this device."}</div>}
+        <div style={{ ...chip, left:12, top:12, pointerEvents:"none" }}>{d.name}</div>
+        <div style={{ position:"absolute", right:12, top:12, display:"flex", gap:6 }}>
+          <button onClick={()=>setSlow(v=>!v)} style={{ ...chip, position:"static", cursor:"pointer" }}>{slow ? "Normal speed" : "Slow-mo"}</button>
+          {onClose && <button onClick={onClose} aria-label="Close" style={{ ...chip, position:"static", cursor:"pointer", padding:"5px 9px" }}>✕</button>}
+        </div>
+        <div style={{ position:"absolute", left:0, right:0, bottom:8, textAlign:"center", fontSize:10, color:"var(--text3)", pointerEvents:"none" }}>Drag sideways to turn</div>
+      </div>
+      <div style={{ padding:"12px 16px 14px", borderTop:"1px solid rgba(255,255,255,0.06)" }}>
+        {d.cues.map((c,i)=>(
+          <div key={i} style={{ display:"flex", gap:8, fontSize:13, color:"var(--text)", lineHeight:1.5, marginTop:i?4:0 }}>
+            <span style={{ color:"var(--brand2)", fontWeight:800 }}>{i+1}</span><span>{c}</span>
+          </div>
+        ))}
+      </div>
+    </Card>
+  );
+}
+
 function ExerciseLibrary({ bodyKg, onLog }) {
   const lib = useExerciseLib();
   const [q, setQ] = useState("");
@@ -1367,6 +1407,9 @@ function ExerciseLibrary({ bodyKg, onLog }) {
   const [level, setLevel] = useState("");
   const [limit, setLimit] = useState(40);
   const [open, setOpen] = useState(null);
+  const [demo, setDemo] = useState(null);
+  const top = useRef(null);
+  const showDemo = id => { setDemo(id); setTimeout(()=>top.current?.scrollIntoView({ behavior:"smooth", block:"start" }), 50); };
   if (!lib) return <Card style={{ padding:18, fontSize:13, color:"var(--text2)" }}>Loading exercises…</Card>;
   const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const results = lib.list.filter(e=>
@@ -1376,7 +1419,19 @@ function ExerciseLibrary({ bodyKg, onLog }) {
   const sel = { padding:"9px 8px", fontSize:13, borderRadius:10, minWidth:0 };
   const diffColor = { beginner:"#4ade80", intermediate:"#ffd23f", advanced:"#ff4d3d" };
   return (
-    <div style={{ display:"flex", flexDirection:"column", gap:10 }}>
+    <div ref={top} style={{ display:"flex", flexDirection:"column", gap:10, scrollMarginTop:90 }}>
+      <div>
+        <div className="label" style={{ marginBottom:8 }}>3D demos · preview</div>
+        <div style={{ display:"flex", gap:8, overflowX:"auto", paddingBottom:2 }}>
+          {Object.entries(DEMOS).map(([id, d])=>(
+            <button key={id} onClick={()=>setDemo(demo===id ? null : id)}
+              style={{ flexShrink:0, padding:"8px 13px", borderRadius:100, cursor:"pointer", fontFamily:"'Manrope Variable',sans-serif", fontSize:12, fontWeight:700,
+                color: demo===id ? "#fff" : "var(--text)", border: demo===id ? "none" : "1px solid rgba(255,255,255,0.12)",
+                background: demo===id ? "var(--grad)" : "rgba(255,255,255,0.05)" }}>▶ {d.name}</button>
+          ))}
+        </div>
+      </div>
+      {demo && <Exercise3D id={demo} onClose={()=>setDemo(null)}/>}
       <input value={q} onChange={e=>{ setQ(e.target.value); setLimit(40); }} placeholder={`Search ${lib.list.length} exercises`} style={{ padding:"11px 14px", fontSize:14 }}/>
       <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr 1fr", gap:8 }}>
         <select value={muscle} onChange={e=>{ setMuscle(e.target.value); setLimit(40); }} style={sel}><option value="">All muscles</option>{lib.muscles.map(m=><option key={m} value={m}>{m}</option>)}</select>
@@ -1401,7 +1456,10 @@ function ExerciseLibrary({ bodyKg, onLog }) {
                 {e.secondary.length>0 && <div><span style={{ color:"var(--text3)" }}>Also works: </span>{e.secondary.join(", ")}</div>}
                 {e.pattern.length>0 && <div><span style={{ color:"var(--text3)" }}>Movement: </span>{e.pattern.join(", ")}{e.mechanic && !e.pattern.some(x=>x.toLowerCase()===e.mechanic.toLowerCase()) ? ` · ${e.mechanic}` : ""}{e.unilateral ? " · one side at a time" : ""}</div>}
                 {kcal10 && <div><span style={{ color:"var(--text3)" }}>Burn: </span>about {kcal10} kcal per 10 min for you</div>}
-                <GhostBtn onClick={()=>onLog(e.name)} style={{ marginTop:8, padding:"7px 14px", fontSize:12 }}>📓 Log in diary</GhostBtn>
+                <div style={{ display:"flex", gap:8, flexWrap:"wrap", marginTop:8 }}>
+                  {demoForName(e.name) && <GhostBtn onClick={()=>showDemo(demoForName(e.name))} style={{ padding:"7px 14px", fontSize:12 }}>▶ 3D demo</GhostBtn>}
+                  <GhostBtn onClick={()=>onLog(e.name)} style={{ padding:"7px 14px", fontSize:12 }}>📓 Log in diary</GhostBtn>
+                </div>
               </div>
             )}
           </Card>
