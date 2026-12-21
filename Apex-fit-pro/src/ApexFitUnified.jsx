@@ -1422,7 +1422,7 @@ function ExerciseLibrary({ bodyKg, onLog }) {
     <div ref={top} style={{ display:"flex", flexDirection:"column", gap:10, scrollMarginTop:90 }}>
       <div>
         <div className="label" style={{ marginBottom:8 }}>3D demos · preview</div>
-        <div style={{ display:"flex", gap:8, overflowX:"auto", paddingBottom:2 }}>
+        <div className="no-scrollbar" style={{ display:"flex", gap:8, overflowX:"auto", paddingBottom:2 }}>
           {Object.entries(DEMOS).map(([id, d])=>(
             <button key={id} onClick={()=>setDemo(demo===id ? null : id)}
               style={{ flexShrink:0, padding:"8px 13px", borderRadius:100, cursor:"pointer", fontFamily:"'Manrope Variable',sans-serif", fontSize:12, fontWeight:700,
@@ -2528,6 +2528,8 @@ export default function ApexFitUnified() {
         *{box-sizing:border-box;margin:0;padding:0}
         ::-webkit-scrollbar{width:2px}
         ::-webkit-scrollbar-thumb{background:var(--brand);border-radius:2px}
+        .no-scrollbar{scrollbar-width:none}
+        .no-scrollbar::-webkit-scrollbar{display:none}
         body{background:var(--bg)}
 
         /* GRAIN overlay */
