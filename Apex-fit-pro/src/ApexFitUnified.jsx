@@ -1312,7 +1312,110 @@ function Onboarding({ onDone }) {
 // ─────────────────────────────────────────────────────────────────────────────
 // WORKOUT CARD
 // ─────────────────────────────────────────────────────────────────────────────
-function WorkoutCard({ w, done, onStart }) {
+// ─────────────────────────────────────────────────────────────────────────────
+// EXERCISE LIBRARY: MoveKit exercise data (CC BY 4.0), loaded on demand from /exercises.json
+// ─────────────────────────────────────────────────────────────────────────────
+const MOVEKIT_CREDIT = "Exercise data by MoveKit (movekit.com), licensed under CC BY 4.0.";
+const EX_STOP = new Set(["the","a","with","and","to","of","on"]);
+const exTokens = t => String(t||"").toLowerCase().replace(/-/g," ").replace(/[^a-z0-9 ]/g," ").split(/\s+/)
+  .filter(w=>w && !EX_STOP.has(w)).map(w=>w.replace(/ies$/,"y").replace(/([^s])s$/,"$1"));
+let EXLIB = null, EXLIB_PROMISE = null;
+function loadExerciseLib() {
+  if (EXLIB) return Promise.resolve(EXLIB);
+  if (!EXLIB_PROMISE) EXLIB_PROMISE = fetch("/exercises.json").then(r=>r.json()).then(d=>{
+    const list = (d.exercises||[]).map(e=>({ name:e.n, aliases:e.a||[], primary:e.p||[], secondary:e.s||[], equipment:e.e||[],
+      pattern:e.m||[], difficulty:e.d||"", met:Number(e.t)||null, mechanic:e.k||"", unilateral:!!e.u }));
+    list.forEach(e=>{ e.search = [e.name, ...e.aliases].join(" ").toLowerCase(); e.tokenSets = [e.name, ...e.aliases].map(n=>({ n, t:new Set(exTokens(n)) })); });
+    EXLIB = { list, muscles:[...new Set(list.flatMap(e=>e.primary))].sort(), equipment:[...new Set(list.flatMap(e=>e.equipment))].sort(), matchCache:new Map() };
+    return EXLIB;
+  }).catch(()=>{ EXLIB_PROMISE = null; return null; });
+  return EXLIB_PROMISE;
+}
+function useExerciseLib() {
+  const [lib, setLib] = useState(EXLIB);
+  useEffect(()=>{ if (!lib) loadExerciseLib().then(l=>{ if (l) setLib(l); }); }, [lib]);
+  return lib;
+}
+// Find the MoveKit exercise whose name or alias contains every word of `name` (closest match wins)
+function matchExercise(lib, name) {
+  if (!lib || !name) return null;
+  if (lib.matchCache.has(name)) return lib.matchCache.get(name);
+  const q = exTokens(name); let best = null;
+  if (q.length) for (const e of lib.list) for (const { n, t } of e.tokenSets) {
+    if (q.every(w=>t.has(w))) { const sc = (t.size - q.length)*100 + n.length; if (!best || sc < best.sc) best = { sc, e }; }
+  }
+  lib.matchCache.set(name, best ? best.e : null);
+  return best ? best.e : null;
+}
+// Typical MET by workout type, used for exercises without a match (stretches, yoga, intervals)
+const TYPE_MET = { HIIT:8, Strength:5, Core:3.8, Cardio:7, Flexibility:2.5, Custom:5 };
+function workoutMet(lib, w) {
+  const names = (w?.exercises||[]).map(x=>typeof x==="string" ? x : x?.name).filter(Boolean);
+  const fallback = TYPE_MET[w?.type] || 5;
+  if (!names.length) return fallback;
+  const mets = names.map(n=>matchExercise(lib, n)?.met || fallback);
+  return mets.reduce((a,b)=>a+b,0) / mets.length;
+}
+// Calories = MET × body weight (kg) × hours
+const workoutKcal = (lib, w, kg, minutes) => Math.round(workoutMet(lib, w) * (Number(kg)||75) * ((minutes ?? w?.duration ?? 30)/60));
+
+function ExerciseLibrary({ bodyKg, onLog }) {
+  const lib = useExerciseLib();
+  const [q, setQ] = useState("");
+  const [muscle, setMuscle] = useState("");
+  const [equip, setEquip] = useState("");
+  const [level, setLevel] = useState("");
+  const [limit, setLimit] = useState(40);
+  const [open, setOpen] = useState(null);
+  if (!lib) return <Card style={{ padding:18, fontSize:13, color:"var(--text2)" }}>Loading exercises…</Card>;
+  const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const results = lib.list.filter(e=>
+    (!muscle || e.primary.includes(muscle) || e.secondary.includes(muscle)) &&
+    (!equip || e.equipment.includes(equip)) && (!level || e.difficulty===level) &&
+    words.every(w=>e.search.includes(w)));
+  const sel = { padding:"9px 8px", fontSize:13, borderRadius:10, minWidth:0 };
+  const diffColor = { beginner:"#4ade80", intermediate:"#ffd23f", advanced:"#ff4d3d" };
+  return (
+    <div style={{ display:"flex", flexDirection:"column", gap:10 }}>
+      <input value={q} onChange={e=>{ setQ(e.target.value); setLimit(40); }} placeholder={`Search ${lib.list.length} exercises`} style={{ padding:"11px 14px", fontSize:14 }}/>
+      <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr 1fr", gap:8 }}>
+        <select value={muscle} onChange={e=>{ setMuscle(e.target.value); setLimit(40); }} style={sel}><option value="">All muscles</option>{lib.muscles.map(m=><option key={m} value={m}>{m}</option>)}</select>
+        <select value={equip} onChange={e=>{ setEquip(e.target.value); setLimit(40); }} style={sel}><option value="">Any equipment</option>{lib.equipment.map(m=><option key={m} value={m}>{m}</option>)}</select>
+        <select value={level} onChange={e=>{ setLevel(e.target.value); setLimit(40); }} style={sel}><option value="">Any level</option>{["beginner","intermediate","advanced"].map(m=><option key={m} value={m}>{m[0].toUpperCase()+m.slice(1)}</option>)}</select>
+      </div>
+      <div style={{ fontSize:12, color:"var(--text3)", fontFamily:"'Manrope Variable',sans-serif" }}>{results.length} exercise{results.length===1?"":"s"}</div>
+      {results.slice(0, limit).map(e=>{
+        const isOpen = open===e.name;
+        const kcal10 = e.met ? Math.round(e.met * (Number(bodyKg)||75) * (10/60)) : null;
+        return (
+          <Card key={e.name} style={{ padding:"12px 14px" }}>
+            <div onClick={()=>setOpen(isOpen?null:e.name)} style={{ cursor:"pointer" }}>
+              <div style={{ display:"flex", justifyContent:"space-between", gap:10, alignItems:"flex-start" }}>
+                <div style={{ fontFamily:"'Manrope Variable',sans-serif", fontWeight:700, fontSize:14, color:"var(--text)" }}>{e.name}</div>
+                {e.difficulty && <span className="pill" style={{ flexShrink:0, background:`${diffColor[e.difficulty]}1a`, color:diffColor[e.difficulty], border:`1px solid ${diffColor[e.difficulty]}40` }}>{e.difficulty}</span>}
+              </div>
+              <div style={{ fontSize:12, color:"var(--text2)", marginTop:4 }}>{e.primary.join(", ")}{e.equipment.length ? ` · ${e.equipment.join(", ")}` : ""}</div>
+            </div>
+            {isOpen && (
+              <div style={{ marginTop:10, paddingTop:10, borderTop:"1px solid rgba(255,255,255,0.07)", fontSize:12, color:"var(--text2)", lineHeight:1.7 }}>
+                {e.secondary.length>0 && <div><span style={{ color:"var(--text3)" }}>Also works: </span>{e.secondary.join(", ")}</div>}
+                {e.pattern.length>0 && <div><span style={{ color:"var(--text3)" }}>Movement: </span>{e.pattern.join(", ")}{e.mechanic && !e.pattern.some(x=>x.toLowerCase()===e.mechanic.toLowerCase()) ? ` · ${e.mechanic}` : ""}{e.unilateral ? " · one side at a time" : ""}</div>}
+                {kcal10 && <div><span style={{ color:"var(--text3)" }}>Burn: </span>about {kcal10} kcal per 10 min for you</div>}
+                <GhostBtn onClick={()=>onLog(e.name)} style={{ marginTop:8, padding:"7px 14px", fontSize:12 }}>📓 Log in diary</GhostBtn>
+              </div>
+            )}
+          </Card>
+        );
+      })}
+      {results.length > limit && <GhostBtn onClick={()=>setLimit(l=>l+40)} style={{ alignSelf:"center" }}>Show more</GhostBtn>}
+      <div style={{ fontSize:11, color:"var(--text3)", textAlign:"center", padding:"4px 0 8px" }}>
+        Exercise data by <a href="https://movekit.com" target="_blank" rel="noopener noreferrer" style={{ color:"var(--text2)" }}>MoveKit</a>, licensed under <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer nofollow" style={{ color:"var(--text2)" }}>CC BY 4.0</a>.
+      </div>
+    </div>
+  );
+}
+
+function WorkoutCard({ w, done, onStart, kcal }) {
   const typeIcon = { HIIT:<Zap size={18} strokeWidth={2.5}/>, Strength:<Dumbbell size={18} strokeWidth={2}/>, Core:<Target size={18} strokeWidth={2}/>, Cardio:<Activity size={18} strokeWidth={2}/>, Flexibility:<Wind size={18} strokeWidth={2}/>, Custom:<Settings size={18} strokeWidth={2}/> };
   const c = TC[w.type]||"var(--brand)";
   return (
@@ -1334,7 +1437,7 @@ function WorkoutCard({ w, done, onStart }) {
       </div>
       <div style={{ display:"flex", gap:16, marginBottom:10, paddingLeft:8 }}>
         <span style={{ fontFamily:"'JetBrains Mono Variable',monospace", fontSize:12, color:"var(--text2)" }}>⏱ {w.duration}m</span>
-        <span style={{ fontFamily:"'JetBrains Mono Variable',monospace", fontSize:12, color:"var(--text2)" }}>🔥 {w.calories} kcal</span>
+        <span style={{ fontFamily:"'JetBrains Mono Variable',monospace", fontSize:12, color:"var(--text2)" }}>🔥 ~{kcal ?? w.calories} kcal</span>
       </div>
       <div style={{ display:"flex", gap:5, flexWrap:"wrap", marginBottom:14, paddingLeft:8 }}>
         {w.exercises.slice(0,4).map(e=>(
@@ -1362,9 +1465,9 @@ const RESISTANCE_EXERCISES = [
   "Face Pull","Shrugs","Upright Row","Ab Wheel","Push-ups","Plank",
 ];
 
-function StrengthDiary({ strengthLog, setStrengthLog }) {
+function StrengthDiary({ strengthLog, setStrengthLog, startExercise }) {
   const [diaryView,     setDiaryView]     = useState("log");
-  const [diaryExercise, setDiaryExercise] = useState("Bench Press");
+  const [diaryExercise, setDiaryExercise] = useState(startExercise || "Bench Press");
   const [diarySets,     setDiarySets]     = useState([{reps:"",weight:""}]);
   const [diaryNote,     setDiaryNote]     = useState("");
   const today = new Date().toISOString().slice(0,10);
@@ -1413,7 +1516,7 @@ function StrengthDiary({ strengthLog, setStrengthLog }) {
               <div style={{ fontSize:11, color:"var(--text3)", marginBottom:6, fontWeight:700, textTransform:"uppercase", letterSpacing:1 }}>Exercise</div>
               <select value={diaryExercise} onChange={e=>setDiaryExercise(e.target.value)}
                 style={{ width:"100%", background:"rgba(255,255,255,0.03)", border:"1px solid var(--border2)", borderRadius:10, padding:"10px 12px", color:"var(--text)", fontFamily:"'Manrope Variable',sans-serif", fontSize:13, outline:"none" }}>
-                {RESISTANCE_EXERCISES.map(ex=><option key={ex} value={ex}>{ex}</option>)}
+                {[...new Set([diaryExercise, ...strengthLog.map(e=>e.exercise), ...RESISTANCE_EXERCISES])].map(ex=><option key={ex} value={ex}>{ex}</option>)}
               </select>
             </div>
             {pr > 0 && (
@@ -1763,6 +1866,8 @@ export default function ApexFitUnified() {
   const bestStreak = (()=>{ const days=[...workoutDays].sort(); let best=0, run=0, prev=null;
     days.forEach(d=>{ run = prev && dayKeyOf(addDays(new Date(prev+"T00:00"),1))===d ? run+1 : 1; best=Math.max(best,run); prev=d; }); return best; })();
   const TGT = nutritionTargets(profile, currentWeight);
+  const exLib = useExerciseLib();
+  const kcalFor = (w, minutes) => workoutKcal(exLib, w, currentWeight, minutes);
   const logWeight = kg => {
     const v = Math.round(Number(kg)*10)/10;
     if (!(v >= 25 && v <= 350)) return false;
@@ -2139,7 +2244,9 @@ export default function ApexFitUnified() {
     const now = new Date();
     const dateStr = dayKeyOf(now);
     const wasFirstToday = !workoutDays.has(dateStr);
-    if (activeWorkout) setWorkoutLog(p=>[...p, { id:activeWorkout.id, date:dateStr, ts:now.getTime() }].slice(-2000));
+    // Calories from the time actually spent (planned length if the timer barely ran)
+    const minutes = workoutTimer >= 120 ? workoutTimer/60 : (activeWorkout?.duration || 30);
+    if (activeWorkout) setWorkoutLog(p=>[...p, { id:activeWorkout.id, date:dateStr, ts:now.getTime(), minutes:Math.round(minutes), kcal:kcalFor(activeWorkout, minutes) }].slice(-2000));
 
     // ── Detect PRs by comparing logged sets against history BEFORE we persist them ──
     const prs = [];
@@ -2476,6 +2583,7 @@ export default function ApexFitUnified() {
                   style={{ width:"100%", background:"rgba(255,61,46,0.12)", border:"1px solid rgba(255,61,46,0.3)", borderRadius:8, padding:"8px 10px", color:"var(--brand)", fontFamily:"'Manrope Variable',sans-serif", fontSize:12, fontWeight:700, cursor:"pointer", display:"flex", alignItems:"center", gap:6 }}>
                   <Trash2 size={13} strokeWidth={2}/> Reset All Data
                 </button>
+                <div style={{ fontSize:10, color:"var(--text3)", marginTop:8, lineHeight:1.4 }}>{MOVEKIT_CREDIT}</div>
               </div>
             )}
           </div>
@@ -2659,7 +2767,7 @@ export default function ApexFitUnified() {
             {/* Quick stats */}
             <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:10 }}>
               {[
-                { label:"Cal Burned", value:workoutsThisWeek.reduce((a,w)=>a+(allWorkouts.find(x=>x.id===w.id)?.calories||0),0), unit:"kcal this week", Icon:Flame, color:"var(--brand)" },
+                { label:"Cal Burned", value:workoutsThisWeek.reduce((a,w)=>a+(w.kcal ?? kcalFor(allWorkouts.find(x=>x.id===w.id)||{})),0), unit:"kcal this week", Icon:Flame, color:"var(--brand)" },
                 { label:"Workouts",   value:workoutLog.length, unit:"total", Icon:Dumbbell, color:"var(--brand2)" },
                 { label:"Protein",    value:totalPro, unit:`/${TGT.protein}g`, Icon:Layers, color:"#a78bfa" },
                 { label:"To Goal",    value:currentWeight && targetWeight ? round1(Math.abs(currentWeight-targetWeight)) : "–", unit:"kg left", Icon:Target, color:"#4ade80" },
@@ -2735,6 +2843,7 @@ export default function ApexFitUnified() {
                 {id:"programs", label:"📋 Plans"},
                 {id:"freestyle",label:"💪 Freestyle"},
                 {id:"diary",    label:"📓 Diary"},
+                {id:"library",  label:"📚 Library"},
               ].map(t=>(
                 <button key={t.id} onClick={()=>setTrainSubTab(t.id)}
                   style={{ flex:1, padding:"9px 4px", background:trainSubTab===t.id?"linear-gradient(135deg,var(--brand),var(--brand2))":"transparent", border:"none", color:trainSubTab===t.id?"#fff":"#555", fontFamily:"inherit", fontSize:12, fontWeight:700, borderRadius:9, cursor:"pointer", transition:"all 0.2s", whiteSpace:"nowrap" }}>
@@ -2793,7 +2902,7 @@ export default function ApexFitUnified() {
                                   <div style={{ fontSize:14, fontWeight:700, color:"var(--text)" }}>{workout.name}</div>
                                   <div style={{ display:"flex", gap:10, fontSize:11, color:"var(--text3)", marginTop:4, flexWrap:"wrap" }}>
                                     <span>⏱ {workout.duration}min</span>
-                                    <span>🔥 {workout.calories}kcal</span>
+                                    <span>🔥 ~{kcalFor(workout)}kcal</span>
                                     <span>💪 {workout.muscles.slice(0,2).join(", ")}</span>
                                   </div>
                                 </>
@@ -2903,19 +3012,23 @@ export default function ApexFitUnified() {
                     {customWorkouts.length>0 && (
                       <>
                         <div style={{ fontSize:10, color:"#7878a0", fontWeight:700, textTransform:"uppercase", letterSpacing:1 }}>Your Custom Workouts</div>
-                        {customWorkouts.map(w=><WorkoutCard key={w.id} w={w} done={completedWorkouts.includes(w.id)} onStart={startWorkout}/>)}
+                        {customWorkouts.map(w=><WorkoutCard key={w.id} w={w} kcal={kcalFor(w)} done={completedWorkouts.includes(w.id)} onStart={startWorkout}/>)}
                       </>
                     )}
                     <div style={{ fontSize:10, color:"#7878a0", fontWeight:700, textTransform:"uppercase", letterSpacing:1 }}>Preset Workouts</div>
-                    {WORKOUTS.map(w=><WorkoutCard key={w.id} w={w} done={completedWorkouts.includes(w.id)} onStart={startWorkout}/>)}
+                    {WORKOUTS.map(w=><WorkoutCard key={w.id} w={w} kcal={kcalFor(w)} done={completedWorkouts.includes(w.id)} onStart={startWorkout}/>)}
                   </>
                 )}
               </>
             )}
 
             {/* ── STRENGTH DIARY SUB-TAB ── */}
+            {trainSubTab==="library" && (
+              <ExerciseLibrary bodyKg={currentWeight} onLog={name=>{ setDiaryExercise(name); setTrainSubTab("diary"); window.scrollTo(0,0); }}/>
+            )}
+
             {trainSubTab==="diary" && (
-              <StrengthDiary strengthLog={strengthLog} setStrengthLog={setStrengthLog}/>
+              <StrengthDiary key={diaryExercise} startExercise={diaryExercise} strengthLog={strengthLog} setStrengthLog={setStrengthLog}/>
             )}
           </div>
         )}
