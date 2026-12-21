@@ -39,6 +39,7 @@ export const DEMOS = {
   pushup: {
     name: "Push-up", match: ["Push-up", "Push-ups", "Pushup", "Push Up"],
     cycle: 2.6, view: { az: 70, el: 14, dist: 3.6, target: [0, 0.32, -0.62] },
+    model: "pushup", modelView: { az: 62, el: 13, dist: 4.4 },   // motion-captured clip in /3d (falls back to the hand-set keys below)
     contacts: ["handL", "handR", "toeL", "toeR"], anchor: ["handL", "handR"],
     solve: { key: "pitch", range: [55, 125], a: ["handL", "handR"], b: ["toeL", "toeR"] },
     keys: [

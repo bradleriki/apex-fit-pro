@@ -1,6 +1,21 @@
-// Apex Fit 3D exercise demos: a procedural mannequin animated between hand-set key poses.
-// Everything here is original (no third-party models or motion data). Loaded on demand.
+// Apex Fit 3D exercise demos. Demos with a `model` play a motion-captured clip on the
+// realistic athlete in /3d (character and motion from Mixamo); the rest use the procedural
+// mannequin animated between hand-set key poses. Loaded on demand.
 import * as THREE from "three";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
+
+// Shared across demos so the athlete downloads once per session
+let athletePromise = null;
+const loadAthlete = base => athletePromise ||= (() => {
+  const l = new GLTFLoader(); l.setMeshoptDecoder(MeshoptDecoder);
+  return l.loadAsync(base + "athlete.glb");
+})().catch(e => { athletePromise = null; throw e; });
+const clipCache = {};
+const loadClip = (base, name) => clipCache[name] ||= fetch(base + name + ".json")
+  .then(r => { if (!r.ok) throw new Error("clip " + r.status); return r.json(); })
+  .then(j => THREE.AnimationClip.parse(j))
+  .catch(e => { delete clipCache[name]; throw e; });
 
 const R = Math.PI / 180;
 
@@ -201,7 +216,7 @@ export function mountExercise3D(container, id, opts = {}) {
   const camera = new THREE.PerspectiveCamera(32, 1, 0.1, 50);
   const view = { ...demo.view, ...(opts.view || {}) };
   if (opts.view?.target) target.set(...opts.view.target);
-  let az = view.az * R; const el = view.el * R, dist = view.dist;
+  let az = view.az * R, el = view.el * R, dist = view.dist;
   const placeCamera = () => {
     camera.position.set(target.x + dist * Math.cos(el) * Math.sin(az), target.y + dist * Math.sin(el), target.z + dist * Math.cos(el) * Math.cos(az));
     camera.lookAt(target);
@@ -224,21 +239,64 @@ export function mountExercise3D(container, id, opts = {}) {
   renderer.domElement.addEventListener("pointerdown", down);
   window.addEventListener("pointermove", move); window.addEventListener("pointerup", up);
 
-  let raf = 0, start = performance.now(), fixed = null, speed = 1;
-  const draw = phase => { pose(rig, demo, phase, anchor0); renderer.render(scene, camera); };
+  let raf = 0, start = performance.now(), fixed = null, speed = 1, disposed = false;
+  // Motion-captured athlete (if this demo has one); the mannequin shows until it is ready
+  let mocap = null;   // { mixer, clip }
+  const draw = phase => {
+    if (mocap) { mocap.mixer.setTime(phase * mocap.clip.duration); }
+    else pose(rig, demo, phase, anchor0);
+    renderer.render(scene, camera);
+  };
+  const cycle = () => mocap ? mocap.clip.duration * (demo.modelSlow || 1.4) : demo.cycle;
   const loop = now => {
     raf = requestAnimationFrame(loop);
     if (fixed != null) return;
-    draw((((now - start) / 1000) * speed / demo.cycle) % 1);
+    draw((((now - start) / 1000) * speed / cycle()) % 1);
   };
   raf = requestAnimationFrame(loop);
+
+  if (demo.model && opts.models !== false) {
+    const base = opts.modelBase || "/3d/";
+    Promise.all([loadAthlete(base), loadClip(base, demo.model)]).then(([gltf, clip]) => {
+      if (disposed) return;
+      const obj = gltf.scene.clone(true);
+      // clone() keeps skinned meshes bound to the original skeleton; rebind to the copy
+      const bones = {}; obj.traverse(o => { if (o.isBone) bones[o.name] = o; });
+      obj.traverse(o => {
+        if (!o.isSkinnedMesh) return;
+        o.castShadow = true; o.frustumCulled = false;
+        const sk = o.skeleton; o.bind(new THREE.Skeleton(sk.bones.map(b => bones[b.name]), sk.boneInverses), o.bindMatrix);
+      });
+      // scale to a 1.75 m person, measured head-top to foot in the rest pose
+      obj.updateMatrixWorld(true);
+      const yOf = n => bones[n] ? bones[n].getWorldPosition(new THREE.Vector3()).y : null;
+      const top = yOf("mixamorigHeadTop_End"), foot = Math.min(yOf("mixamorigLeftToeBase") ?? Infinity, yOf("mixamorigRightToeBase") ?? Infinity);
+      const holder = new THREE.Group(); holder.add(obj); scene.add(holder);
+      if (top != null && isFinite(foot) && top - foot > 0.1) obj.scale.multiplyScalar(1.75 / (top - foot + 0.03));
+      const mixer = new THREE.AnimationMixer(obj); mixer.clipAction(clip).play();
+      // ground the lowest point over the cycle and centre the body at the start pose
+      let minY = Infinity; const box = new THREE.Box3();
+      for (let i = 0; i < 8; i++) { mixer.setTime(i / 8 * clip.duration); obj.updateMatrixWorld(true); box.setFromObject(obj, true); minY = Math.min(minY, box.min.y); }
+      mixer.setTime(0); obj.updateMatrixWorld(true); box.setFromObject(obj, true);
+      const c = box.getCenter(new THREE.Vector3()), size = box.getSize(new THREE.Vector3());
+      holder.position.set(-c.x, -minY, -c.z);
+      if (!opts.view?.target) target.set(0, Math.max(0.25, size.y * 0.45), 0);
+      if (demo.modelView && !opts.view) { az = demo.modelView.az * R; el = demo.modelView.el * R; dist = demo.modelView.dist; }
+      placeCamera();
+      rig.J.root.visible = false;
+      mocap = { mixer, clip };
+      if (fixed != null) draw(fixed);
+      opts.onModel?.(true);
+    }).catch(err => { console.warn("3D model unavailable, using mannequin", err); opts.onModel?.(false); });
+  }
 
   return {
     setPhase(ph) { fixed = ph; draw(ph); },          // freeze at a point in the cycle (0–1)
     play() { fixed = null; start = performance.now(); },
     setSpeed(s) { speed = s; },
+    get usingModel() { return !!mocap; },
     dispose() {
-      cancelAnimationFrame(raf); ro?.disconnect();
+      disposed = true; cancelAnimationFrame(raf); ro?.disconnect();
       window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up);
       scene.traverse(o => { o.geometry?.dispose?.(); if (o.material) { o.material.map?.dispose?.(); o.material.dispose?.(); } });
       renderer.dispose(); renderer.domElement.remove();
