@@ -52,8 +52,9 @@ export const DEMOS = {
     cues: ["Hands just wider than shoulders", "Body in one straight line, head to heels", "Lower your chest towards the floor, elbows at about 45°", "Press the floor away to the top"],
   },
   plank: {
-    name: "Forearm Plank", match: ["Plank", "Forearm Plank", "Front Plank", "Front Plank on Elbows"],
+    name: "Plank", match: ["Plank", "Forearm Plank", "Front Plank", "Front Plank on Elbows", "High Plank"],
     cycle: 4.0, view: { az: 68, el: 15, dist: 3.5, target: [0, 0.25, -0.62] },
+    model: "plank", modelView: { az: 62, el: 14, dist: 4.2 },
     contacts: ["elbowL", "elbowR", "handL", "handR", "toeL", "toeR"], anchor: ["elbowL", "elbowR"],
     solve: { key: "pitch", range: [55, 125], a: ["elbowL", "elbowR"], b: ["toeL", "toeR"] },
     keys: [
@@ -61,7 +62,7 @@ export const DEMOS = {
       { t: 0.5, p: { spine: 2.5, neck: 3, shL: 89, shR: 89, shLa: 6, shRa: 6, elL: 90, elR: 90, footL: 80, footR: 80 } },
       { t: 1,   p: { shL: 90, shR: 90, shLa: 6, shRa: 6, elL: 90, elR: 90, footL: 80, footR: 80 } },
     ],
-    cues: ["Elbows under shoulders, forearms flat", "Squeeze glutes and brace your abs", "Keep hips level, no sagging or piking", "Breathe steadily and hold"],
+    cues: ["Hands (or elbows) under your shoulders", "Squeeze glutes and brace your abs", "Keep hips level, no sagging or piking", "Breathe steadily and hold"],
   },
   jumpingjack: {
     name: "Jumping Jack", match: ["Jumping Jack", "Jumping Jacks", "Star Jump"],
@@ -89,6 +90,43 @@ DEMOS.situp = {
   ...DEMOS.plank, modelOnly: true, model: "situp", modelView: { az: 70, el: 20, dist: 3.5 }, modelSlow: 1.2,
   name: "Sit-up", match: ["Sit-Up", "Sit-Ups", "Situp", "Situps", "Floor Sit-Up"],
   cues: ["Lie back, knees bent, feet flat", "Brace your core before you lift", "Curl up through your spine, not by pulling your neck", "Lower back down with control"],
+};
+
+DEMOS.backsquat = {
+  ...DEMOS.squat, modelOnly: true, model: "backsquat", modelView: { az: 40, el: 8, dist: 4.4 }, modelSlow: 1.2,
+  prop: "barbell", name: "Back Squat", match: ["Back Squat", "Barbell Squat", "Barbell Back Squat", "BB Squat"],
+  cues: ["Bar resting across your upper back, hands just outside shoulders", "Brace your core and keep your chest up", "Sit down between your heels, knees out over your toes", "Drive up through your whole foot"],
+};
+DEMOS.bicepcurl = {
+  ...DEMOS.squat, modelOnly: true, model: "bicepcurl", modelView: { az: 35, el: 8, dist: 4.0 }, modelSlow: 1,
+  prop: "dumbbells", name: "Bicep Curl", match: ["Dumbbell Curl", "Bicep Curl", "Biceps Curl", "Dumbbell Bicep Curl", "Barbell Curl", "Kettlebell Curl", "Band Curl"],
+  cues: ["Stand tall, elbows tucked at your sides", "Curl the weight up without swinging", "Squeeze at the top", "Lower slowly all the way down"],
+};
+DEMOS.frontraise = {
+  ...DEMOS.squat, modelOnly: true, model: "frontraise", modelView: { az: 50, el: 8, dist: 4.2 }, modelSlow: 1,
+  prop: "dumbbells", name: "Front Raise", match: ["Front Raise", "Dumbbell Front Raise", "Barbell Front Raise", "Plate Front Raise", "Kettlebell Front Raise", "Cable Front Raise"],
+  cues: ["Stand tall, weights in front of your thighs", "Raise with straight arms to shoulder height", "Don't lean back or swing", "Lower with control"],
+};
+DEMOS.circlecrunch = {
+  ...DEMOS.plank, modelOnly: true, model: "circlecrunch", modelView: { az: 70, el: 20, dist: 3.5 }, modelSlow: 1.2,
+  name: "Circle Crunch", match: ["Circle Crunch", "Circle Crunches"],
+  cues: ["Sit back on your hips, feet on the floor, arms forward", "Brace your core and lean back slightly", "Circle your upper body around, leading with your chest", "Keep the movement slow and controlled"],
+};
+DEMOS.bicyclecrunch = {
+  ...DEMOS.plank, modelOnly: true, model: "bicyclecrunch", modelView: { az: 70, el: 20, dist: 3.5 }, modelSlow: 1.6,
+  name: "Bicycle Crunch", match: ["Bicycle Crunch", "Bicycle Crunches", "Bicycle Twisting Crunch"],
+  cues: ["Hands lightly by your head, shoulders off the floor", "Bring one elbow towards the opposite knee", "Extend the other leg long", "Twist from your ribs, not your neck"],
+};
+
+DEMOS.pistol = {
+  ...DEMOS.squat, modelOnly: true, model: "pistol", modelView: { az: 55, el: 8, dist: 4.6 }, modelSlow: 1,
+  name: "Pistol Squat", match: ["Pistol Squat", "Pistol Squats", "Single-Leg Squat", "Pistols", "Pistol Squat (Assisted)", "Assisted Pistol Squat"],
+  cues: ["Stand on one leg, the other held out in front", "Reach your arms forward for balance", "Sit down slowly, heel flat, knee over toes", "Drive up through the standing foot"],
+};
+DEMOS.pikewalk = {
+  ...DEMOS.plank, modelOnly: true, model: "pikewalk", modelView: { az: 70, el: 12, dist: 5.4 }, modelSlow: 1,
+  name: "Pike Walk", match: ["Pike Walk", "Pike Walks"],
+  cues: ["Start in a high plank, hands under shoulders", "Walk your feet in towards your hands, hips high", "Keep your legs as straight as you comfortably can", "Walk your feet back out to the plank"],
 };
 
 // Find the demo for an exercise name (library entries and workout exercises)
