@@ -24,19 +24,6 @@ export const DEMOS = {
     ],
     cues: ["Feet about shoulder-width, toes slightly out", "Sit your hips back and down, chest up", "Knees track over your toes", "Drive through your whole foot to stand"],
   },
-  lunge: {
-    name: "Static Lunge", match: ["Lunge", "Lunges", "Forward Lunge", "Static Lunge", "Split Squat"],
-    cycle: 3.0, view: { az: 78, el: 9, dist: 4.4, target: [0, 0.82, -0.2] },
-    contacts: ["heelL", "toeL", "toeR"], anchor: ["heelL", "toeL"],
-    solve: { key: "hipR", range: [-60, 40], a: ["toeR"], b: ["heelL", "toeL"] },
-    keys: [
-      { t: 0,    p: { spine: 2, shLa: 10, shRa: 10, elL: 12, elR: 12, hipL: 32, knL: 14, knR: 22, footR: 40 } },
-      { t: 0.45, p: { spine: 4, shLa: 10, shRa: 10, elL: 12, elR: 12, hipL: 84, knL: 88, knR: 86, footR: 58 } },
-      { t: 0.55, p: { spine: 4, shLa: 10, shRa: 10, elL: 12, elR: 12, hipL: 84, knL: 88, knR: 86, footR: 58 } },
-      { t: 1,    p: { spine: 2, shLa: 10, shRa: 10, elL: 12, elR: 12, hipL: 32, knL: 14, knR: 22, footR: 40 } },
-    ],
-    cues: ["Long stance, front foot flat", "Lower straight down until both knees are about 90°", "Front knee stays over the ankle", "Push through the front heel to rise"],
-  },
   pushup: {
     name: "Push-up", match: ["Push-up", "Push-ups", "Pushup", "Push Up"],
     cycle: 2.6, view: { az: 70, el: 14, dist: 3.6, target: [0, 0.32, -0.62] },
