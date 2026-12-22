@@ -211,7 +211,24 @@ function makeProps(kind, bones) {
       for (const [side, d] of [["Left", L], ["Right", Rr]]) { grip(side, g, ax); d.position.copy(g); d.quaternion.setFromUnitVectors(up, ax); }
     } };
   }
-  // barbell across both hands
+  if (kind === "kettlebell") {
+    const kb = new THREE.Group();
+    const iron = new THREE.MeshStandardMaterial({ color: 0x2a2933, roughness: 0.55, metalness: 0.45 });
+    const bell = new THREE.Mesh(new THREE.SphereGeometry(0.105, 28, 20), iron); bell.castShadow = true; bell.scale.y = 0.92; kb.add(bell);
+    const handle = new THREE.Mesh(new THREE.TorusGeometry(0.07, 0.014, 12, 32, Math.PI), iron); handle.castShadow = true; handle.position.y = -0.1; handle.rotation.z = Math.PI; kb.add(handle);
+    const band = cyl(0.106, 0.02, accent); kb.add(band);
+    group.add(kb);
+    const a = v(), b = v(), el = v(), er = v(), dir = v(), down = new THREE.Vector3(0, -1, 0);
+    return { group, update() {
+      grip("Left", a); grip("Right", b); pos("LeftForeArm", el); pos("RightForeArm", er);
+      const mid = a.add(b).multiplyScalar(0.5);
+      dir.copy(mid).sub(el.add(er).multiplyScalar(0.5)).normalize();   // along the forearms, away from the elbows
+      kb.position.copy(mid).addScaledVector(dir, 0.17);
+      kb.quaternion.setFromUnitVectors(down, dir);
+    } };
+  }
+  // barbell across both hands ("barbell-back": resting on the upper back)
+  const onBack = kind === "barbell-back";
   const bar = new THREE.Group(); bar.add(cyl(0.014, 1.9, metal));
   for (const s of [-1, 1]) {
     for (const [y, r, t] of [[0.63, 0.18, 0.05], [0.69, 0.15, 0.04]]) { const p = cyl(r, t, plate); p.position.y = s * y; bar.add(p); }
@@ -221,13 +238,14 @@ function makeProps(kind, bones) {
   const a = v(), b = v(), dir = v(), sl = v(), sr = v(), nk = v(), back = v();
   return { group, update() {
     grip("Left", a); grip("Right", b);
-    // rest the bar on the upper back: level with the base of the neck, just behind it
-    pos("LeftShoulder", sl); pos("RightShoulder", sr); pos("Neck", nk);
-    back.subVectors(sr, sl).cross(up).normalize();            // points behind the body
-    if (back.dot(v().subVectors(a.clone().add(b).multiplyScalar(0.5), nk)) > 0) back.negate();
     bar.position.copy(a).add(b).multiplyScalar(0.5);
-    bar.position.y = nk.y + 0.02;
-    bar.position.x = nk.x - back.x * 0.07; bar.position.z = nk.z - back.z * 0.07;
+    if (onBack) {
+      // rest the bar on the upper back: level with the base of the neck, just behind it
+      pos("LeftShoulder", sl); pos("RightShoulder", sr); pos("Neck", nk);
+      back.subVectors(sr, sl).cross(up).normalize();
+      if (back.dot(v().subVectors(bar.position, nk)) > 0) back.negate();
+      bar.position.set(nk.x - back.x * 0.07, nk.y + 0.02, nk.z - back.z * 0.07);
+    }
     dir.subVectors(b, a).normalize(); bar.quaternion.setFromUnitVectors(up, dir);
   } };
 }
@@ -291,7 +309,15 @@ export function mountExercise3D(container, id, opts = {}) {
   // Motion-captured athlete (if this demo has one); the mannequin shows until it is ready
   let mocap = null;   // { mixer, clip }
   const draw = phase => {
-    if (mocap) { mocap.mixer.setTime(phase * mocap.clip.duration); if (mocap.props) { mocap.props.group.parent.updateMatrixWorld(true); mocap.props.update(); } }
+    if (mocap) {
+      mocap.mixer.setTime(phase * mocap.clip.duration);
+      if (mocap.props) { mocap.props.group.parent.updateMatrixWorld(true); mocap.props.update(); }
+      if (mocap.follow) {   // travelling moves: keep the athlete centred, floor stays put
+        mocap.follow.holder.updateMatrixWorld(true); mocap.follow.hips.getWorldPosition(mocap.follow.p);
+        target.x = mocap.follow.p.x; target.z = mocap.follow.p.z; placeCamera();
+        key.position.set(target.x + 2.2, 4, target.z + 2.6); key.target.position.set(target.x, 0, target.z); key.target.updateMatrixWorld();
+      }
+    }
     else pose(rig, demo, phase, anchor0);
     renderer.render(scene, camera);
   };
@@ -338,9 +364,29 @@ export function mountExercise3D(container, id, opts = {}) {
       if (demo.modelView && !opts.view) { az = demo.modelView.az * R; el = demo.modelView.el * R; dist = demo.modelView.dist; }
       placeCamera();
       rig.J.root.visible = false;
+      holder.updateMatrixWorld(true);
+      if (demo.box) {
+        // a plyo box where the feet come to rest above the floor (lowest raised stance in the clip)
+        const tl = new THREE.Vector3(), tr = new THREE.Vector3(); let best = null;
+        for (let i = 0; i < 60; i++) {
+          mixer.setTime(i / 60 * clip.duration); holder.updateMatrixWorld(true);
+          bones.mixamorigLeftToeBase.getWorldPosition(tl); bones.mixamorigRightToeBase.getWorldPosition(tr);
+          const y = Math.max(tl.y, tr.y), lo = Math.min(tl.y, tr.y);
+          if (lo > 0.2 && Math.abs(tl.y - tr.y) < 0.05 && (!best || y < best.y)) best = { y, x: (tl.x + tr.x) / 2, z: (tl.z + tr.z) / 2 };
+        }
+        if (best) {
+          const h = best.y - 0.035;
+          const box = new THREE.Mesh(new THREE.BoxGeometry(0.62, h, 0.52), new THREE.MeshStandardMaterial({ color: 0x3a2f5c, roughness: 0.7 }));
+          box.position.set(best.x, h / 2, best.z); box.castShadow = true; box.receiveShadow = true; scene.add(box);
+          const edge = new THREE.LineSegments(new THREE.EdgesGeometry(box.geometry), new THREE.LineBasicMaterial({ color: 0xff5a2e }));
+          box.add(edge);
+        }
+      }
       const props = demo.prop ? makeProps(demo.prop, bones) : null;
       if (props) scene.add(props.group);
-      mocap = { mixer, clip, props }; loadingNote?.remove();
+      const follow = demo.follow ? { holder, hips: bones.mixamorigHips, p: new THREE.Vector3() } : null;
+      if (follow) { floor.scale.setScalar(3.2); floor.material.opacity = 0.45; shadowCatcher.scale.setScalar(3.2); }
+      mocap = { mixer, clip, props, follow }; loadingNote?.remove();
       if (fixed != null) draw(fixed);
       opts.onModel?.(true);
     }).catch(err => {

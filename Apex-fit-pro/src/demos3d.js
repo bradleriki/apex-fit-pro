@@ -81,7 +81,7 @@ DEMOS.situp = {
 
 DEMOS.backsquat = {
   ...DEMOS.squat, modelOnly: true, model: "backsquat", modelView: { az: 40, el: 8, dist: 4.4 }, modelSlow: 1.2,
-  prop: "barbell", name: "Back Squat", match: ["Back Squat", "Barbell Squat", "Barbell Back Squat", "BB Squat"],
+  prop: "barbell-back", name: "Back Squat", match: ["Back Squat", "Barbell Squat", "Barbell Back Squat", "BB Squat"],
   cues: ["Bar resting across your upper back, hands just outside shoulders", "Brace your core and keep your chest up", "Sit down between your heels, knees out over your toes", "Drive up through your whole foot"],
 };
 DEMOS.bicepcurl = {
@@ -114,6 +114,42 @@ DEMOS.pikewalk = {
   ...DEMOS.plank, modelOnly: true, model: "pikewalk", modelView: { az: 70, el: 12, dist: 5.4 }, modelSlow: 1,
   name: "Pike Walk", match: ["Pike Walk", "Pike Walks"],
   cues: ["Start in a high plank, hands under shoulders", "Walk your feet in towards your hands, hips high", "Keep your legs as straight as you comfortably can", "Walk your feet back out to the plank"],
+};
+
+DEMOS.jumppushup = {
+  ...DEMOS.plank, modelOnly: true, model: "jumppushup", modelView: { az: 62, el: 13, dist: 4.4 }, modelSlow: 1.5,
+  name: "Jump Push-up", match: ["Jump Push-up", "Jump Push-ups", "Plyo Push-up", "Plyometric Push-up", "Clap Push-up", "Explosive Push-up"],
+  cues: ["Start in a strong push-up position", "Lower your chest with control", "Push the floor away hard so your hands leave the ground", "Land with soft elbows and go straight into the next rep"],
+};
+DEMOS.kbswing = {
+  ...DEMOS.squat, modelOnly: true, model: "kbswing", prop: "kettlebell", modelView: { az: 70, el: 8, dist: 4.4 }, modelSlow: 1.2,
+  name: "Kettlebell Swing", match: ["Kettlebell Swing", "Kettlebell Swings", "KB Swing", "Russian Kettlebell Swing"],
+  cues: ["Feet just wider than hips, bell held with both hands", "Hinge at the hips and hike the bell back between your legs", "Snap your hips forward to float the bell to chest height", "Arms stay relaxed: the hips do the work"],
+};
+DEMOS.boxjump = {
+  ...DEMOS.squat, modelOnly: true, model: "boxjump", box: true, modelView: { az: 70, el: 10, dist: 5.4 }, modelSlow: 1,
+  name: "Box Jump", match: ["Box Jump", "Box Jumps", "Jump to Box"],
+  cues: ["Stand a short step from the box", "Swing your arms back and dip into a quarter squat", "Jump up and land softly on the whole foot", "Stand tall on top, then step down"],
+};
+DEMOS.crossjumps = {
+  ...DEMOS.squat, modelOnly: true, model: "crossjumps", modelView: { az: 30, el: 10, dist: 5.2 }, modelSlow: 1.3,
+  name: "Cross Jumps", match: ["Cross Jumps", "Cross Jump"],
+  cues: ["Stay light on the balls of your feet", "Hop in a cross pattern: forward, back and side to side", "Keep your knees soft as you land", "Keep the rhythm quick and steady"],
+};
+DEMOS.sumohighpull = {
+  ...DEMOS.squat, modelOnly: true, model: "sumohighpull", prop: "kettlebell", modelView: { az: 45, el: 8, dist: 4.4 }, modelSlow: 1.2,
+  name: "Sumo High Pull", match: ["Sumo High Pull", "Sumo Deadlift High Pull", "Kettlebell Sumo High Pull"],
+  cues: ["Wide stance, toes turned out, weight between your feet", "Drive up through your legs and hips", "Pull the weight to chest height, elbows high and wide", "Lower with control back to the start"],
+};
+DEMOS.ohsquat = {
+  ...DEMOS.squat, modelOnly: true, model: "ohsquat", prop: "barbell", modelView: { az: 45, el: 8, dist: 4.8 }, modelSlow: 1.2,
+  name: "Overhead Squat", match: ["Overhead Squat", "Barbell Overhead Squat", "Dumbbell Overhead Squat", "OHS"],
+  cues: ["Wide grip, bar locked out overhead", "Keep the bar over the middle of your feet", "Sit down with your chest up and arms straight", "Stand up without the bar drifting forward"],
+};
+DEMOS.quicksteps = {
+  ...DEMOS.squat, modelOnly: true, model: "quicksteps", follow: true, modelView: { az: 15, el: 12, dist: 4.6 }, modelSlow: 1,
+  name: "Quick Steps", match: ["Quick Steps", "Fast Feet", "Agility Ladder"],
+  cues: ["Stay low and on the balls of your feet", "Take short, fast steps", "Pump your arms in time with your feet", "Look ahead, not down at your feet"],
 };
 
 // Find the demo for an exercise name (library entries and workout exercises)
